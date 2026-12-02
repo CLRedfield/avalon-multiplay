@@ -11,6 +11,7 @@ const GameManager = {
     privateNightInfo: [],
     privateGameId: null,
     privateNeutralFailUsed: false,
+    privateNeutralFailCount: 0,
     lastPrivateInquisitorResult: null,
     selectionDraft: null,
 
@@ -19,18 +20,40 @@ const GameManager = {
         return game?.revealedRoles || game?.roles || hostRoles || {};
     },
 
+    getNeutralFailLimit(role) {
+        if (!role) return 0;
+        if (role.team === 'evil') return Infinity;
+        if (role.team !== 'neutral' || !GAME_RULES.neutralCanFailMissions) return 0;
+        if (['scapegoat', 'bountyhunter'].includes(role.id)) return 1;
+        if (['armsdealer', 'cultist'].includes(role.id)) return 2;
+        return 0;
+    },
+
+    _normalizeFailUsage(raw) {
+        if (typeof raw === 'number' && Number.isFinite(raw)) return Math.max(0, raw);
+        return raw ? 1 : 0;
+    },
+
+    getUsedNeutralFails(playerId = RoomManager.playerId, game = this.gameData) {
+        if (!playerId) return 0;
+        const secretCount = this._normalizeFailUsage(this._authoritySecrets?.neutralFailUsage?.[playerId]);
+        const gameCount = this._normalizeFailUsage(game?.neutralFailUsage?.[playerId]);
+        const privateCount = playerId === RoomManager.playerId
+            ? Math.max(this._normalizeFailUsage(this.privateNeutralFailCount), this.privateNeutralFailUsed ? 1 : 0)
+            : 0;
+        return Math.max(secretCount, gameCount, privateCount);
+    },
+
+    getRemainingFailUses(role, playerId = RoomManager.playerId, game = this.gameData) {
+        const limit = this.getNeutralFailLimit(role);
+        if (!Number.isFinite(limit)) return Infinity;
+        return Math.max(0, limit - this.getUsedNeutralFails(playerId, game));
+    },
+
     canRoleSubmitFail(role, playerId = RoomManager.playerId, game = this.gameData) {
         if (!role || !playerId) return false;
         if (role.team === 'evil') return true;
-        if (role.team !== 'neutral' || !GAME_RULES.neutralCanFailMissions) return false;
-        if (['gambler', 'bountyhunter'].includes(role.id)) return false;
-
-        if (role.id === 'scapegoat') {
-            const privateUsage = playerId === RoomManager.playerId && this.privateNeutralFailUsed;
-            return !privateUsage && !game?.neutralFailUsage?.[playerId];
-        }
-
-        return true;
+        return this.getRemainingFailUses(role, playerId, game) > 0;
     },
 
     getRoleById(roleId) {
@@ -107,14 +130,9 @@ const GameManager = {
         const lastMission = this.getLastCompletedMissionIndex(game);
         if (lastMission === null) return [];
 
-        const exiledPlayers = game?.exiledPlayers || [];
         const missionTeam = game?.missionTeamHistory?.[lastMission] || [];
 
-        return missionTeam.filter((playerId) => {
-            if (playerId === RoomManager.playerId) return false;
-            if (exiledPlayers.includes(playerId)) return false;
-            return true;
-        });
+        return missionTeam.filter((playerId) => playerId !== RoomManager.playerId);
     },
 
     chooseActionType(actionType) {
@@ -139,6 +157,26 @@ const GameManager = {
             game.selectionRevision = (game.selectionRevision || 0) + 1;
             game.selectedTeam = [];
             game.exileTarget = null;
+            return game;
+        }, undefined, false);
+    },
+
+    cancelActionChoice() {
+        if (!this.isCaptain() || !['selectTeam', 'selectExile'].includes(this.gameData?.phase)) return;
+        if (typeof database !== 'undefined' && database.sendAction) {
+            return database.sendAction('cancelAction', {
+                gameId: this.gameData.gameId,
+                selectionRevision: this.gameData.selectionRevision || 0
+            });
+        }
+        return RoomManager.roomRef.child('game').transaction((game) => {
+            if (!game || !['selectTeam', 'selectExile'].includes(game.phase)) return game;
+            if (game.playerOrder?.[game.captainIndex || 0] !== RoomManager.playerId) return game;
+            game.phase = 'captainChoice';
+            game.actionType = null;
+            game.selectedTeam = [];
+            game.exileTarget = null;
+            game.selectionRevision = (game.selectionRevision || 0) + 1;
             return game;
         }, undefined, false);
     },
@@ -268,6 +306,7 @@ const GameManager = {
         game.neutralWinnerId = null;
         game.neutralWinnerRoleId = null;
         game.neutralWinnerIds = [];
+        delete game.pendingGoodWinReason;
         game.revealedRoles = { ...roleAssignments };
         return game;
     },
@@ -280,7 +319,19 @@ const GameManager = {
         game.neutralWinnerId = playerId;
         game.neutralWinnerIds = [playerId];
         game.neutralWinnerRoleId = roleAssignments?.[playerId] || null;
+        delete game.pendingGoodWinReason;
         game.revealedRoles = { ...roleAssignments };
+        return game;
+    },
+
+    _triggerGoodWinOrAssassin(game, roles = this._getRoleAssignments(game), players = this.players, reason = '好人累计三点任务进度') {
+        const assassinId = Object.keys(roles || {}).find((playerId) => roles[playerId] === 'assassin');
+        const merlinId = Object.keys(roles || {}).find((playerId) => roles[playerId] === 'merlin');
+        if (!this.rules(game).assassinationEnabled || !assassinId || !merlinId || players?.[assassinId]?.left) {
+            return this._applyEndedState(game, 'good', `${reason}，本局无需刺杀`);
+        }
+        game.phase = 'assassin';
+        game.pendingGoodWinReason = reason;
         return game;
     },
 
@@ -333,21 +384,25 @@ const GameManager = {
             .map(([playerId]) => playerId);
 
         const isRemoved = (playerId) => exiledPlayers.includes(playerId) || this.players[playerId]?.left;
-        const allEvilExiled = evilPlayers.every((playerId) => isRemoved(playerId));
+        const allEvilExiled = evilPlayers.length > 0 && evilPlayers.every((playerId) => isRemoved(playerId));
         if (allEvilExiled) {
-            return this._applyEndedState(game, 'good', 'All evil players were exiled');
+            return this._triggerGoodWinOrAssassin(game, roleAssignments, this.players, '所有坏人已被放逐');
         }
 
         const remainingGood = Object.entries(roleAssignments)
             .filter(([playerId, roleId]) => this.getRoleById(roleId)?.team === 'good' && !isRemoved(playerId))
             .length;
 
+        const remainingNeutral = Object.entries(roleAssignments)
+            .filter(([playerId, roleId]) => this.getRoleById(roleId)?.team === 'neutral' && !isRemoved(playerId))
+            .length;
+
         const remainingEvil = Object.entries(roleAssignments)
             .filter(([playerId, roleId]) => this.getRoleById(roleId)?.team === 'evil' && !isRemoved(playerId))
             .length;
 
-        if (remainingGood <= remainingEvil) {
-            return this._applyEndedState(game, 'evil', 'Good players are no longer the majority');
+        if (remainingGood === 0 || remainingGood + remainingNeutral <= remainingEvil) {
+            return this._applyEndedState(game, 'evil', '在场非坏人人数已不占多数，坏人控场获胜');
         }
 
         return this._applyNextCaptainState(game);
@@ -398,17 +453,15 @@ const GameManager = {
         return RoomManager.roomRef.child('game').transaction((game) => {
             if (!game || game.phase !== 'missionResult') return game;
 
-            const missionResults = game.missionResults || [];
-            const successCount = missionResults.filter((result) => result === true).length;
-            const failedCount = missionResults.filter((result) => result === false).length;
+            const successCount = this.missionScore(game, true);
+            const failedCount = this.missionScore(game, false);
 
             if (successCount >= 3) {
-                game.phase = 'assassin';
-                return game;
+                return this._triggerGoodWinOrAssassin(game, this._getRoleAssignments(game), this.players, '好人累计三点任务进度');
             }
 
             if (failedCount >= 3) {
-                return this._applyEndedState(game, 'evil', 'Three missions were sabotaged');
+                return this._applyEndedState(game, 'evil', '坏人累计破坏三场任务');
             }
 
             return this._applyNextMissionState(game);
@@ -595,11 +648,16 @@ const GameManager = {
                 )) {
                     for (const playerId of nextGame.selectedTeam || []) {
                         if (secrets.missionHistory?.[playerId]) delete secrets.missionHistory[playerId][nextGame.currentMission];
-                        if (roles[playerId] === 'scapegoat' && secrets.missionCards?.[playerId] === false) {
-                            delete secrets.neutralFailUsage?.[playerId];
+                        const memberRole = this.getRoleById(roles[playerId]);
+                        const limit = this.getNeutralFailLimit(memberRole);
+                        if (memberRole?.team === 'neutral' && Number.isFinite(limit) && limit > 0 && secrets.missionCards?.[playerId] === false) {
+                            const updated = Math.max(0, this._normalizeFailUsage(secrets.neutralFailUsage?.[playerId]) - 1);
+                            if (updated > 0) secrets.neutralFailUsage[playerId] = updated;
+                            else delete secrets.neutralFailUsage?.[playerId];
                             const state = secrets.privateStates?.[playerId];
                             if (state) {
-                                state.neutralFailUsed = false;
+                                state.neutralFailCount = updated;
+                                state.neutralFailUsed = updated >= limit;
                                 privateMessages.push({ playerId, value: { ...state } });
                             }
                         }
@@ -617,7 +675,7 @@ const GameManager = {
                 if (nextGame.phase === 'assassin') {
                     const assassinId = Object.keys(roles).find((playerId) => roles[playerId] === 'assassin');
                     const assassinPlayer = nextRoom.players?.[assassinId];
-                    if (!assassinPlayer || assassinPlayer.left || (nextGame.exiledPlayers || []).includes(assassinId)) {
+                    if (!assassinPlayer || assassinPlayer.left) {
                         this._applyEndedState(nextGame, 'good', '刺客已离场，无法执行刺杀');
                     } else if (assassinPlayer.connected === false) {
                         const deadline = nextGame.assassinReconnectDeadline
@@ -637,6 +695,18 @@ const GameManager = {
                 nextGame.selectionRevision = (nextGame.selectionRevision || 0) + 1;
                 nextGame.selectedTeam = [];
                 nextGame.exileTarget = null;
+            } else if (action === 'cancelAction') {
+                if (!['selectTeam', 'selectExile'].includes(nextGame.phase) || senderPlayerId !== captainId) {
+                    return { error: '只有当前队长可以返回重选行动' };
+                }
+                if (payload.gameId && (payload.gameId !== nextGame.gameId || payload.selectionRevision !== (nextGame.selectionRevision || 0))) {
+                    return { error: '选人阶段已变化' };
+                }
+                nextGame.phase = 'captainChoice';
+                nextGame.actionType = null;
+                nextGame.selectedTeam = [];
+                nextGame.exileTarget = null;
+                nextGame.selectionRevision = (nextGame.selectionRevision || 0) + 1;
             } else if (action === 'confirmTeam') {
                 if (nextGame.phase !== 'selectTeam' || senderPlayerId !== captainId) return { error: '当前不能确认任务队伍' };
                 if (payload.gameId !== nextGame.gameId || payload.selectionRevision !== (nextGame.selectionRevision || 0)) {
@@ -719,12 +789,7 @@ const GameManager = {
                 const successCount = this.missionScore(nextGame, true);
                 const failedCount = this.missionScore(nextGame, false);
                 if (successCount >= 3) {
-                    const assassinId = Object.keys(roles).find((playerId) => roles[playerId] === 'assassin');
-                    if (!this.rules(nextGame).assassinationEnabled || !assassinId || (nextGame.exiledPlayers || []).includes(assassinId) || nextRoom.players?.[assassinId]?.left) {
-                        this._applyEndedState(nextGame, 'good', '好人累计三点任务进度，本局无需刺杀');
-                    } else {
-                        nextGame.phase = 'assassin';
-                    }
+                    this._triggerGoodWinOrAssassin(nextGame, roles, nextRoom.players, '好人累计三点任务进度');
                 } else if (failedCount >= 3) {
                     this._applyEndedState(nextGame, 'evil', '坏人累计三点任务进度');
                 } else {
@@ -745,16 +810,19 @@ const GameManager = {
 
                 const role = this.getRoleById(roles[senderPlayerId]);
                 const success = !!payload.success;
-                const canFail = role?.team === 'evil'
-                    || (role?.team === 'neutral' && !['gambler', 'bountyhunter'].includes(role.id) && (role.id !== 'scapegoat' || !secrets.neutralFailUsage[senderPlayerId]));
+                const failLimit = this.getNeutralFailLimit(role);
+                const usedFails = this._normalizeFailUsage(secrets.neutralFailUsage[senderPlayerId]);
+                const canFail = role?.team === 'evil' || (role?.team === 'neutral' && usedFails < failLimit);
                 if (!success && !canFail) return { error: '你的角色不能提交失败牌' };
 
                 secrets.missionCards[senderPlayerId] = success;
-                if (!success && role?.id === 'scapegoat') {
-                    secrets.neutralFailUsage[senderPlayerId] = true;
+                if (!success && role?.team === 'neutral' && Number.isFinite(failLimit) && failLimit > 0) {
+                    const nextUsed = usedFails + 1;
+                    secrets.neutralFailUsage[senderPlayerId] = nextUsed;
                     const privateState = secrets.privateStates?.[senderPlayerId];
                     if (privateState) {
-                        privateState.neutralFailUsed = true;
+                        privateState.neutralFailCount = nextUsed;
+                        privateState.neutralFailUsed = nextUsed >= failLimit;
                         privateMessages.push({
                             playerId: senderPlayerId,
                             value: { ...privateState }
@@ -794,7 +862,8 @@ const GameManager = {
                 if (roles[targetPlayerId] === 'merlin') {
                     this._applyEndedState(nextGame, 'evil', '刺客成功找出了梅林');
                 } else {
-                    this._applyEndedState(nextGame, 'good', '刺客未能找出梅林');
+                    const prefix = nextGame.pendingGoodWinReason ? `${nextGame.pendingGoodWinReason}，` : '';
+                    this._applyEndedState(nextGame, 'good', `${prefix}刺客未能找出梅林`);
                 }
             } else if (action === 'useInquisitor') {
                 if (!['captainChoice', 'selectTeam', 'selectExile', 'roundSkill'].includes(nextGame.phase)) return { error: '当前不能使用审判官技能' };
@@ -820,7 +889,7 @@ const GameManager = {
                         gameId: nextGame.gameId,
                         player: this.players[targetPlayerId]?.name || targetPlayerId,
                         mission: lastMission + 1,
-                        vote: vote ? 'Success' : 'Fail'
+                        vote: vote ? '成功' : '失败'
                     }
                 });
                 secrets.inquisitorResults = secrets.inquisitorResults || {};
@@ -863,6 +932,9 @@ if (typeof database !== 'undefined') {
             GameManager.privateRoleId = message.roleId;
             GameManager.privateNightInfo = Array.isArray(message.nightInfo) ? message.nightInfo : [];
             GameManager.privateNeutralFailUsed = !!message.neutralFailUsed;
+            GameManager.privateNeutralFailCount = Number.isInteger(message.neutralFailCount)
+                ? message.neutralFailCount
+                : (message.neutralFailUsed ? 1 : 0);
             GameManager.privateExpansion = message.expansion || null;
             GameManager.privateInquisitorUsed = !!message.inquisitorUsed;
             if (GameManager.gameData && window.onGameChange) window.onGameChange(GameManager.gameData);

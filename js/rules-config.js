@@ -3,11 +3,11 @@ const ROUND_EVENTS = {
     regroup: { name: '重整编队', pool: 'strategy', description: '队伍至少包含一名上一场队员、一名上一场未上车的玩家。' },
     rotation: { name: '圆桌轮值', pool: 'strategy', description: '本场首位队长额外顺延一位，之后正常轮换。' },
     truce: { name: '暂缓放逐', pool: 'strategy', description: '本场任务完成前不能发起放逐。' },
-    scrutiny: { name: '审慎表决', pool: 'strategy', description: '任务组队需要至少三分之二有效投票者同意，放逐仍需过半。' },
+    scrutiny: { name: '审慎表决', pool: 'strategy', description: '本场前两次任务组队提案需至少三分之二（且高于过半一票）有效投票者同意，之后恢复过半表决；放逐仍需过半。' },
     reinforcement: { name: '临时增援', pool: 'chaos', description: '本场任务队伍增加一人，上限为尚未出局的人数。' },
     barrier: { name: '守护屏障', pool: 'chaos', description: '本场任务失败门槛增加一张，上限为任务人数。' },
     crisis: { name: '单点危机', pool: 'chaos', description: '本场任务只需一张失败牌就会失败。' },
-    double: { name: '双倍战果', pool: 'chaos', description: '本场成败计为两点进度，累计三点触发阵营胜利或刺杀。实际场次仍只增加一场。' }
+    double: { name: '双倍战果', pool: 'chaos', description: '第 3 场起可触发：本场成败计为两点进度，累计三点触发阵营结算或刺杀。实际场次仍只增加一场。' }
 };
 
 const GameConfig = {
@@ -38,28 +38,68 @@ const GameConfig = {
         for (let n = 5; n <= 10; n++) {
             const config = this.base(n);
             if (id === 'legacy') {
-                const distribution = ROLE_DISTRIBUTION[n];
-                for (const role of [...distribution.good, ...distribution.evil]) {
-                    config.roleCounts[role.id] = (config.roleCounts[role.id] || 0) + 1;
+                const legacyRecipes = {
+                    5: [['merlin', 'percival', 'loyal'], ['morgana', 'assassin'], 0, false, null, 1],
+                    6: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin'], 0, true, 1, 1],
+                    7: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin'], 1, true, 2, 1],
+                    8: [['merlin', 'percival', 'inquisitor', 'loyal', 'loyal'], ['morgana', 'assassin'], 1, true, 2, 1],
+                    9: [['merlin', 'percival', 'inquisitor', 'loyal', 'loyal'], ['morgana', 'assassin', 'oberon'], 1, true, 2, 2],
+                    10: [['merlin', 'percival', 'inquisitor', 'loyal', 'loyal', 'loyal'], ['morgana', 'assassin', 'oberon'], 1, true, 2, 2]
+                };
+                const [goodIds, evilIds, neutralSlots, exileEnabled, maxExiles, m4Fails] = legacyRecipes[n];
+                for (const roleId of [...goodIds, ...evilIds]) {
+                    config.roleCounts[roleId] = (config.roleCounts[roleId] || 0) + 1;
                 }
-                config.neutralSlots = n >= 7 ? 1 : 0;
-                config.neutralPool = n >= 7 ? ['scapegoat', 'armsdealer', 'cultist'] : [];
+                config.neutralSlots = neutralSlots;
+                config.neutralPool = neutralSlots ? ['scapegoat', 'armsdealer', 'cultist'] : [];
+                config.exileEnabled = exileEnabled;
+                config.maxExiles = maxExiles;
+                config.missionFails[3] = m4Fails;
             } else {
                 const neutral = ['neutral', 'chaos'].includes(id);
                 const [good, evil] = (neutral
-                    ? [[3, 1], [3, 2], [4, 2], [5, 2], [6, 2], [6, 3]]
+                    ? [[2, 2], [3, 2], [4, 2], [5, 2], [5, 3], [6, 3]]
                     : [[3, 2], [4, 2], [4, 3], [5, 3], [6, 3], [6, 4]])[n - 5];
-                const goodRoles = id === 'light' ? ['merlin'] : id === 'mist'
-                    ? ['merlin', 'percival', 'spy', 'witness'] : ['merlin', 'oathkeeper', 'witness', 'spy'];
-                const evilRoles = id === 'light' ? ['assassin'] : id === 'mist'
-                    ? ['assassin', 'morgana', 'hermit', 'illusionist'] : ['assassin', 'blackguard'];
+                let goodRoles, evilRoles;
+                if (id === 'light') {
+                    goodRoles = n <= 6 ? ['merlin'] : n <= 8 ? ['merlin', 'percival'] : ['merlin', 'percival', 'witness'];
+                    evilRoles = n <= 6 ? ['assassin'] : n <= 8 ? ['assassin', 'morgana'] : ['assassin', 'morgana', 'hermit'];
+                } else if (id === 'mist') {
+                    goodRoles = n <= 6 ? ['merlin', 'percival', 'witness']
+                        : n <= 9 ? ['merlin', 'percival', 'witness', 'spy']
+                        : ['merlin', 'percival', 'witness', 'spy', 'inquisitor'];
+                    evilRoles = n <= 6 ? ['assassin', 'morgana']
+                        : n <= 9 ? ['assassin', 'morgana', 'hermit']
+                        : ['assassin', 'morgana', 'hermit', 'illusionist'];
+                } else if (id === 'council') {
+                    goodRoles = n === 5 ? ['merlin', 'oathkeeper']
+                        : n === 6 ? ['merlin', 'oathkeeper', 'witness']
+                        : n <= 8 ? ['merlin', 'oathkeeper', 'witness', 'spy']
+                        : ['merlin', 'percival', 'oathkeeper', 'witness', 'spy'];
+                    evilRoles = n <= 6 ? ['assassin', 'blackguard']
+                        : n <= 8 ? ['assassin', 'blackguard', 'hermit']
+                        : n === 9 ? ['assassin', 'blackguard', 'morgana']
+                        : ['assassin', 'blackguard', 'morgana', 'hermit'];
+                } else {
+                    goodRoles = n === 5 ? ['merlin', 'percival']
+                        : n <= 7 ? ['merlin', 'oathkeeper', 'witness']
+                        : n === 8 ? ['merlin', 'percival', 'oathkeeper', 'witness']
+                        : ['merlin', 'percival', 'oathkeeper', 'witness', 'spy'];
+                    evilRoles = n === 5 ? ['assassin', 'morgana']
+                        : n <= 7 ? ['assassin', 'blackguard']
+                        : n === 8 ? ['assassin', 'morgana']
+                        : n === 9 ? ['assassin', 'morgana', 'blackguard']
+                        : ['assassin', 'morgana', 'hermit'];
+                }
                 fill(config, goodRoles, good, 'loyal');
                 fill(config, evilRoles, evil, 'minion');
                 config.exileEnabled = !['light', 'mist'].includes(id);
-                config.maxExiles = id === 'council' ? 2 : null;
+                config.maxExiles = !config.exileEnabled ? null : (id === 'council' && n <= 6) || (neutral && n === 5) ? 1 : 2;
                 config.neutralSlots = neutral ? 1 : 0;
-                config.neutralPool = !neutral ? [] : n <= 6 ? ['scapegoat', 'gambler']
+                config.neutralPool = !neutral ? [] : n === 5 ? ['scapegoat', 'gambler']
+                    : n === 6 ? ['scapegoat', 'gambler', 'bountyhunter']
                     : ['scapegoat', 'armsdealer', 'cultist', 'gambler', 'bountyhunter'];
+                config.missionFails[3] = evil >= 3 ? 2 : 1;
                 config.eventPool = id === 'council' ? this.eventIds('strategy') : id === 'chaos' ? this.eventIds() : [];
             }
             template.variants[n] = config;
@@ -100,7 +140,7 @@ const GameConfig = {
         const possible = [...Object.keys(counts).filter((id) => counts[id] > 0), ...(config.neutralSlots > 0 && Array.isArray(pool) ? pool : [])];
         for (const id of ['scapegoat', 'cultist', 'bountyhunter']) {
             if (!possible.includes(id)) continue;
-            const needed = id === 'cultist' ? 3 : id === 'bountyhunter' ? 2 : 1;
+            const needed = id === 'cultist' ? 2 : 1;
             if (!config.exileEnabled || (config.maxExiles !== null && config.maxExiles < needed)) errors.push(`${this.role(id).name}需要至少 ${needed} 次放逐机会`);
         }
         if (!Array.isArray(config.missionSizes) || config.missionSizes.length !== 5 || config.missionSizes.some((size) => !Number.isInteger(size) || size < 1 || size > n)) errors.push('五场任务人数必须在 1 至本局人数之间');
@@ -137,7 +177,7 @@ const GameConfig = {
             config.neutralPool = [...settings.neutralPool];
             if (!config.neutralPool.length) {
                 config.neutralSlots = 0;
-                const fallback = n === 10 ? 'oberon' : 'loyal';
+                const fallback = n === 10 ? (config.roleCounts.oberon ? 'minion' : 'oberon') : 'loyal';
                 config.roleCounts[fallback] = (config.roleCounts[fallback] || 0) + 1;
             }
         }

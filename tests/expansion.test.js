@@ -155,13 +155,16 @@ test('witness reads original submitted cards even when a barrier makes the missi
     assert.equal(f.secrets.missionHistory.p1[0], false);
 });
 
-test('gamblers and bounty hunters cannot sabotage; simultaneous neutral wins preempt a faction win', async () => {
+test('gambler cannot sabotage while bounty hunter gets one sabotage; simultaneous neutral wins preempt a faction win', async () => {
     const f = engine({ count: 7, roles: ['merlin', 'gambler', 'bountyhunter', 'assassin', 'scapegoat', 'loyal', 'loyal'], rules: { eventPool: [] } });
     assert.equal(f.gm.canRoleSubmitFail(f.config.role('gambler'), 'p1'), false);
-    assert.equal(f.gm.canRoleSubmitFail(f.config.role('bountyhunter'), 'p2'), false);
+    assert.equal(f.gm.canRoleSubmitFail(f.config.role('bountyhunter'), 'p2'), true);
     await f.begin(); await f.passSkills();
-    f.game.phase = 'mission'; f.game.selectedTeam = ['p1'];
+    f.game.phase = 'mission'; f.game.selectedTeam = ['p1', 'p2'];
     assert.match((await f.act('submitMissionCard', { success: false }, 'p1')).error, /不能提交失败/);
+    await f.ok('submitMissionCard', { success: false }, 'p2');
+    assert.equal(f.secrets.neutralFailUsage.p2, 1);
+    assert.equal(f.secrets.privateStates.p2.neutralFailUsed, true);
     f.secrets.expansion.bountyTargets.p2 = ['p4', 'p5'];
     f.game.exiledPlayers = ['p5'];
     f.game.phase = 'voteResult'; f.game.voteType = 'exile'; f.game.voteResultApproved = true; f.game.exileTarget = 'p4';
@@ -171,11 +174,26 @@ test('gamblers and bounty hunters cannot sabotage; simultaneous neutral wins pre
     assert.equal(f.gm.checkNeutralWin().filter((result) => result.won).length, 2);
 });
 
-test('gambler predictions use actual tasks and resolve before the third good point', async () => {
+test('gambler rejects uniform predictions and resolves mixed predictions on actual tasks', async () => {
     const f = engine({ count: 5, roles: ['merlin', 'gambler', 'loyal', 'loyal', 'assassin'], rules: { eventPool: [] } });
+    const initialPred = f.secrets.expansion.predictions.p1;
+    assert.ok(initialPred.includes(true) && initialPred.includes(false));
     await f.begin();
-    await f.ok('submitRoundSkill', { choice: 'use', predictions: [true, true, true] }, 'p1');
-    await f.mission(); await f.mission(); await f.mission();
+    assert.match((await f.act('submitRoundSkill', { choice: 'use', predictions: [true, true, true] }, 'p1')).error, /至少包含一场成功和一场失败/);
+    assert.match((await f.act('submitRoundSkill', { choice: 'use', predictions: [false, false, false] }, 'p1')).error, /至少包含一场成功和一场失败/);
+    await f.ok('submitRoundSkill', { choice: 'use', predictions: [true, false, true] }, 'p1');
+    await f.mission();
+    // Force assassin onto round 2 team to sabotage
+    await f.passSkills();
+    await f.ok('chooseAction', { actionType: 'mission' }, f.gm.getCaptain().id);
+    await f.ok('confirmTeam', { gameId: f.game.gameId, selectionRevision: f.game.selectionRevision, selectedTeam: ['p0', 'p2', 'p4'] }, f.gm.getCaptain().id);
+    for (const id of f.gm.getActivePlayerIds()) await f.ok('castVote', { approve: true }, id);
+    await f.ok('proceedVoteResult');
+    await f.ok('submitMissionCard', { success: true }, 'p0');
+    await f.ok('submitMissionCard', { success: true }, 'p2');
+    await f.ok('submitMissionCard', { success: false }, 'p4');
+    await f.ok('proceedMissionResult');
+    await f.mission();
     assert.equal(f.game.winners, 'neutral');
     assert.equal(f.game.neutralWinnerId, 'p1');
     assert.equal(f.game.currentMission, 2);
@@ -210,7 +228,7 @@ test('events are drawn once per real task, without replacement, and survive reje
     assert.equal(f.secrets.expansion.deck.length, 1);
 });
 
-test('strategy truce and custom exile limits are enforced by authority; scrutiny needs rounded-up two thirds', async () => {
+test('strategy truce and custom exile limits are enforced; scrutiny applies to first two proposals then relaxes to majority', async () => {
     const f = engine({ count: 5, rules: { eventPool: ['truce'] } });
     await f.begin(); await f.passSkills();
     assert.match((await f.act('chooseAction', { actionType: 'tribunal' })).error, /不能发起放逐/);
@@ -218,6 +236,10 @@ test('strategy truce and custom exile limits are enforced by authority; scrutiny
     f.game.phase = 'vote'; f.game.voteType = 'mission'; f.game.selectedTeam = ['p0', 'p1'];
     for (let i = 0; i < 5; i++) await f.ok('castVote', { approve: i < 3 }, f.ids[i]);
     assert.equal(f.game.voteResultApproved, false);
+    // After 2 rejections, scrutiny relaxes to simple majority (3/5) to prevent evil veto deadlock
+    f.game.rejectCount = 2; f.game.phase = 'vote'; f.game.votes = {};
+    for (let i = 0; i < 5; i++) await f.ok('castVote', { approve: i < 3 }, f.ids[i]);
+    assert.equal(f.game.voteResultApproved, true);
     f.game.phase = 'captainChoice'; f.game.activeEvent = null; f.game.rules.maxExiles = 0;
     assert.match((await f.act('chooseAction', { actionType: 'tribunal' })).error, /不能发起放逐/);
 });
@@ -233,13 +255,55 @@ test('permanent departures shrink teams, temporary disconnections do not, and cr
     assert.equal(f.gm.getCurrentMissionSize(), 4);
 });
 
-test('double progress can finish after two tasks without satisfying a three-task gambler prediction', async () => {
+test('double progress only activates from round three onward and still awards two points', async () => {
     const f = engine({ count: 5, roles: ['merlin', 'gambler', 'loyal', 'loyal', 'assassin'], rules: { eventPool: ['double'], assassinationEnabled: false } });
-    await f.begin(); await f.ok('submitRoundSkill', { choice: 'use', predictions: [true, true, true] }, 'p1');
-    await f.mission(); await f.mission();
+    await f.begin();
+    assert.equal(f.game.activeEvent, null);
+    await f.ok('submitRoundSkill', { choice: 'use', predictions: [true, false, false] }, 'p1');
+    await f.mission();
+    assert.equal(f.game.activeEvent, null);
+    await f.mission();
+    assert.equal(f.game.activeEvent.id, 'double');
+    await f.mission();
     assert.equal(f.game.winners, 'good');
-    assert.equal(f.game.missionResults.filter((r) => r !== null).length, 2);
     assert.equal(f.gm.missionScore(f.game, true), 4);
+});
+
+test('exiled assassin still executes final assassination when good reaches three points or exiles all evil; witness skips empty round-1 skill window; bounty hunter wins via exiled + tainted target', async () => {
+    // 1. Witness-only game skips roundSkill on mission 0, opens it on mission 1
+    const w = engine({ count: 5, roles: ['merlin', 'witness', 'loyal', 'assassin', 'morgana'], rules: { eventPool: [], exileEnabled: false } });
+    await w.begin();
+    assert.equal(w.game.phase, 'captainChoice');
+    await w.mission();
+    assert.equal(w.game.phase, 'roundSkill');
+
+    // 2. Exiling all evil triggers final assassination rather than skipping it
+    const a = engine({ count: 6, roles: ['merlin', 'percival', 'loyal', 'loyal', 'assassin', 'morgana'], rules: { eventPool: [], exileEnabled: true, maxExiles: 2 } });
+    await a.begin();
+    a.game.exiledPlayers = ['p5'];
+    a.game.phase = 'voteResult'; a.game.voteType = 'exile'; a.game.voteResultApproved = true; a.game.exileTarget = 'p4';
+    await a.ok('proceedVoteResult');
+    assert.equal(a.game.phase, 'assassin');
+    await a.ok('assassinate', { targetPlayerId: 'p0' }, 'p4');
+    assert.equal(a.game.phase, 'ended');
+    assert.equal(a.game.winners, 'evil');
+
+    // 3. Bounty hunter wins when one target was on a failed mission and the other target is exiled
+    const b = engine({ count: 7, roles: ['merlin', 'bountyhunter', 'loyal', 'loyal', 'loyal', 'assassin', 'morgana'], rules: { eventPool: [], exileEnabled: true, maxExiles: 2 } });
+    assert.equal(new Set(b.secrets.expansion.bountyTargets.p1.map((id) => b.config.role(b.secrets.roles[id]).team)).size, 2);
+    b.secrets.expansion.bountyTargets.p1 = ['p2', 'p5'];
+    await b.begin();
+    await b.ok('chooseAction', { actionType: 'mission' }, b.gm.getCaptain().id);
+    await b.ok('confirmTeam', { gameId: b.game.gameId, selectionRevision: b.game.selectionRevision, selectedTeam: ['p2', 'p5'] }, b.gm.getCaptain().id);
+    for (const id of b.gm.getActivePlayerIds()) await b.ok('castVote', { approve: true }, id);
+    await b.ok('proceedVoteResult');
+    await b.ok('submitMissionCard', { success: true }, 'p2');
+    await b.ok('submitMissionCard', { success: false }, 'p5');
+    await b.ok('proceedMissionResult');
+    b.game.phase = 'voteResult'; b.game.voteType = 'exile'; b.game.voteResultApproved = true; b.game.exileTarget = 'p2';
+    await b.ok('proceedVoteResult');
+    assert.equal(b.game.winners, 'neutral');
+    assert.equal(b.game.neutralWinnerId, 'p1');
 });
 
 test('replay escapes player names and exposes original cards only after a normal conclusion', async () => {

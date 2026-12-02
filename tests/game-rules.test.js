@@ -115,13 +115,18 @@ test('Merlin sees the scapegoat but not the arms dealer or cultist', () => {
     assert.equal(visiblePlayers.includes('cultistPlayer'), false);
 });
 
-test('arms dealer and cultist can repeatedly fail missions while scapegoat has one use', () => {
-    const game = makeGame({ neutralFailUsage: { p6: true } });
+test('arms dealer and cultist have two sabotage uses while scapegoat and bounty hunter have one', () => {
+    const oneUsed = makeGame({ neutralFailUsage: { p6: 1 } });
+    const twoUsed = makeGame({ neutralFailUsage: { p6: 2 } });
 
-    assert.equal(GameManager.canRoleSubmitFail(ROLES.ARMS_DEALER, 'p6', game), true);
-    assert.equal(GameManager.canRoleSubmitFail(ROLES.CULTIST, 'p6', game), true);
-    assert.equal(GameManager.canRoleSubmitFail(ROLES.SCAPEGOAT, 'p6', game), false);
-    assert.equal(GameManager.canRoleSubmitFail(ROLES.SCAPEGOAT, 'unused', game), true);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.ARMS_DEALER, 'p6', oneUsed), true);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.CULTIST, 'p6', oneUsed), true);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.ARMS_DEALER, 'p6', twoUsed), false);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.CULTIST, 'p6', twoUsed), false);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.SCAPEGOAT, 'p6', oneUsed), false);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.BOUNTY_HUNTER, 'p6', oneUsed), false);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.BOUNTY_HUNTER, 'unused', oneUsed), true);
+    assert.equal(GameManager.canRoleSubmitFail(ROLES.SCAPEGOAT, 'unused', oneUsed), true);
 
     context.RoomManager.playerId = 'private-scapegoat';
     GameManager.privateNeutralFailUsed = true;
@@ -130,7 +135,7 @@ test('arms dealer and cultist can repeatedly fail missions while scapegoat has o
     context.RoomManager.playerId = null;
 });
 
-test('cultist wins immediately and alone when a third player is exiled', () => {
+test('cultist wins immediately when at least two missions completed and two players are exiled', () => {
     const game = makeGame({
         roles: {
             p0: 'merlin',
@@ -141,7 +146,8 @@ test('cultist wins immediately and alone when a third player is exiled', () => {
             p5: 'morgana',
             p6: 'cultist'
         },
-        exiledPlayers: ['p1', 'p4']
+        exiledPlayers: ['p1'],
+        missionResults: [true, false, null, null, null]
     });
 
     const result = GameManager._applyExileResolution(game, 'p2');
@@ -211,17 +217,21 @@ test('rejected exile rotates captain, preserves mission, and increments rejectio
     assert.equal(result.rejectCount, 3);
 });
 
-test('arms dealer only wins when an actual mission advances into round five', () => {
-    const exileRotation = GameManager._applyNextCaptainState(makeGame({ currentMission: 3 }));
-    assert.equal(exileRotation.phase, 'captainChoice');
-    assert.equal(exileRotation.currentMission, 3);
-    assert.notEqual(exileRotation.winners, 'neutral');
-
-    const missionAdvance = GameManager._applyNextMissionState(makeGame({ currentMission: 3 }));
+test('arms dealer does not end round five prematurely, and wins upon completing round five', () => {
+    const missionAdvance = GameManager._applyNextMissionState(makeGame({
+        currentMission: 3,
+        missionResults: [true, false, true, false, null]
+    }));
     assert.equal(missionAdvance.currentMission, 4);
-    assert.equal(missionAdvance.phase, 'ended');
-    assert.equal(missionAdvance.winners, 'neutral');
-    assert.equal(missionAdvance.neutralWinnerId, 'p6');
+    assert.equal(missionAdvance.phase, 'captainChoice');
+
+    const completedFifth = GameManager._checkImmediateNeutralVictory(makeGame({
+        currentMission: 4,
+        missionResults: [true, false, true, false, true]
+    }));
+    assert.equal(completedFifth.phase, 'ended');
+    assert.equal(completedFifth.winners, 'neutral');
+    assert.equal(completedFifth.neutralWinnerId, 'p6');
 });
 
 test('five consecutive rejected proposals still award evil victory', async () => {

@@ -38,9 +38,15 @@ Object.assign(GameManager, {
         return rules.exileEnabled && (rules.maxExiles === null || (game?.exiledPlayers || []).length < rules.maxExiles)
             && (ignoreEvent || this.eventId(game) !== 'truce');
     },
+    isScrutinyActive(game = this.gameData) {
+        return this.eventId(game) === 'scrutiny' && (game?.rejectCount || 0) < 2;
+    },
     approvalThreshold(game, voterCount) {
-        return game.voteType === 'mission' && this.eventId(game) === 'scrutiny'
-            ? Math.ceil(voterCount * 2 / 3) : Math.floor(voterCount / 2) + 1;
+        const majority = Math.floor(voterCount / 2) + 1;
+        if (game?.voteType === 'mission' && this.isScrutinyActive(game)) {
+            return Math.min(voterCount, Math.max(majority + 1, Math.ceil(voterCount * 2 / 3)));
+        }
+        return majority;
     },
     missionScore(game, success) {
         return (game.missionResults || []).reduce((sum, result, index) => sum + (result === success ? (game.missionWeights?.[index] || 1) : 0), 0);
@@ -49,14 +55,32 @@ Object.assign(GameManager, {
         game.history = game.history || [];
         game.history.push({ seq: game.history.length + 1, mission: game.currentMission + 1, ...entry });
     },
+    validGamblerPredictions() {
+        return [
+            [true, false, true],
+            [true, true, false],
+            [false, true, true],
+            [true, false, false],
+            [false, true, false],
+            [false, false, true]
+        ];
+    },
+    pickBountyTargets(playerIds, roles, hunterId) {
+        const others = playerIds.filter((other) => other !== hunterId);
+        const good = shuffleList(others.filter((other) => GameConfig.role(roles[other])?.team === 'good'));
+        const evil = shuffleList(others.filter((other) => GameConfig.role(roles[other])?.team === 'evil'));
+        if (good.length && evil.length) return shuffleList([good[0], evil[0]]);
+        return shuffleList(others).slice(0, 2);
+    },
     createExpansionSecrets(secrets, playerIds) {
         secrets.expansion = {
             used: {}, shields: {}, predictions: {}, bountyTargets: {}, submissions: {},
             deck: null, results: {}, log: []
         };
+        const predictionPool = this.validGamblerPredictions();
         for (const id of playerIds) {
-            if (secrets.roles[id] === 'gambler') secrets.expansion.predictions[id] = [true, false, true];
-            if (secrets.roles[id] === 'bountyhunter') secrets.expansion.bountyTargets[id] = shuffleList(playerIds.filter((other) => other !== id)).slice(0, 2);
+            if (secrets.roles[id] === 'gambler') secrets.expansion.predictions[id] = [...shuffleList(predictionPool)[0]];
+            if (secrets.roles[id] === 'bountyhunter') secrets.expansion.bountyTargets[id] = this.pickBountyTargets(playerIds, secrets.roles, id);
         }
     },
     expansionForPlayer(secrets, playerId) {
@@ -77,7 +101,10 @@ Object.assign(GameManager, {
     needsSkillWindow(game) {
         const rules = this.rules(game);
         const possible = [...Object.keys(rules.roleCounts).filter((id) => rules.roleCounts[id] > 0), ...(rules.neutralSlots ? rules.neutralPool : [])];
-        return possible.some((id) => ['witness', 'spy', 'oathkeeper', 'blackguard'].includes(id) || (id === 'gambler' && game.currentMission === 0));
+        return possible.some((id) => id === 'spy'
+            || (id === 'witness' && game.currentMission >= 1)
+            || (['oathkeeper', 'blackguard'].includes(id) && this.canExile(game))
+            || (id === 'gambler' && game.currentMission === 0));
     },
     regroupPossible(game) {
         if (game.currentMission < 1 || this.getCurrentMissionSize(game) < 2) return false;
@@ -98,11 +125,12 @@ Object.assign(GameManager, {
         if (id === 'regroup') return this.regroupPossible(game);
         if (id === 'rotation') return this.getActivePlayerIds(game).length > 1;
         if (id === 'truce') return this.canExile(game, true);
-        if (id === 'scrutiny') return Math.ceil(remaining * 2 / 3) > Math.floor(remaining / 2) + 1;
+        if (id === 'scrutiny') return remaining >= 4;
         if (id === 'reinforcement') return size < remaining;
         if (id === 'barrier') return fails < size;
         if (id === 'crisis') return fails > 1;
-        return id === 'double';
+        if (id === 'double') return game.currentMission >= 2;
+        return false;
     },
     beginExpansionRound(game, secrets, messages) {
         if (!game.rules || game.phase !== 'captainChoice' || game.roundStarted === game.currentMission) return;
@@ -180,7 +208,12 @@ Object.assign(GameManager, {
             const pairValid = Array.isArray(targets) && targets.length === 2 && new Set(targets).size === 2 && targets.every((id) => selectable.includes(id));
             let result = null;
             if (role === 'gambler') {
-                if (game.currentMission !== 0 || !Array.isArray(payload.predictions) || payload.predictions.length !== 3 || payload.predictions.some((v) => typeof v !== 'boolean')) return '只能在首次窗口预测前三场任务';
+                if (game.currentMission !== 0 || !Array.isArray(payload.predictions) || payload.predictions.length !== 3 || payload.predictions.some((v) => typeof v !== 'boolean')) {
+                    return '只能在首次窗口预测前三场任务';
+                }
+                if (!payload.predictions.includes(true) || !payload.predictions.includes(false)) {
+                    return '前三场预测须至少包含一场成功和一场失败';
+                }
                 state.predictions[playerId] = [...payload.predictions];
             } else if (role === 'spy') {
                 if (!pairValid) return '请选择两名不同的其他在场玩家';
@@ -215,19 +248,41 @@ Object.assign(GameManager, {
         this.logPublic(game, { type: 'protected', playerId: target });
         return true;
     },
+    _hasFailedMissionParticipation(game, playerId) {
+        for (let m = 0; m < 5; m++) {
+            if (game.missionResults?.[m] === false && (game.missionTeamHistory?.[m] || []).includes(playerId)) return true;
+        }
+        return false;
+    },
     _checkImmediateNeutralVictory(game) {
         const exiled = game.exiledPlayers || [];
+        const completedMissions = (game.missionResults || []).filter((result) => typeof result === 'boolean').length;
         const state = this._authoritySecrets?.expansion || (typeof database !== 'undefined' ? database.getHostSecrets?.()?.expansion : null);
+        const isOut = (pid) => exiled.includes(pid) || !!this.players[pid]?.left;
         const winners = [];
         for (const [id, role] of Object.entries(this._getRoleAssignments(game))) {
-            const removed = exiled.includes(id) || !!this.players[id]?.left;
+            const removed = isOut(id);
             let reason = null;
             if (role === 'scapegoat' && exiled.includes(id)) reason = '呆呆鸟被放逐';
             if (!removed) {
-                if (role === 'cultist' && exiled.length >= 3) reason = '狂热者存活且已有至少 3 名玩家被放逐';
-                if (role === 'armsdealer' && game.currentMission >= 4) reason = '军火商存活进入第 5 轮任务';
-                if (role === 'gambler' && state?.predictions[id]?.length === 3 && state.predictions[id].every((prediction, index) => game.missionResults?.[index] === prediction)) reason = '赌徒命中前三场任务';
-                if (role === 'bountyhunter' && state?.bountyTargets[id]?.length === 2 && state.bountyTargets[id].every((target) => exiled.includes(target))) reason = '赏金客的两名目标均被放逐';
+                if (role === 'cultist' && exiled.length >= 2 && completedMissions >= 2) {
+                    reason = '狂热者存活，已完成至少 2 场任务且累计至少 2 名玩家被放逐';
+                }
+                if (role === 'armsdealer' && typeof game.missionResults?.[4] === 'boolean') {
+                    reason = '军火商存活并见证第 5 场实际任务完成';
+                }
+                if (role === 'gambler' && state?.predictions[id]?.length === 3 && state.predictions[id].every((prediction, index) => game.missionResults?.[index] === prediction)) {
+                    reason = '赌徒精准命中前三场任务';
+                }
+                if (role === 'bountyhunter' && state?.bountyTargets[id]?.length === 2) {
+                    const [t0, t1] = state.bountyTargets[id];
+                    const bothOutWithExile = (exiled.includes(t0) || exiled.includes(t1)) && isOut(t0) && isOut(t1);
+                    const exiledPlusTainted = (exiled.includes(t0) && this._hasFailedMissionParticipation(game, t1))
+                        || (exiled.includes(t1) && this._hasFailedMissionParticipation(game, t0));
+                    if (bothOutWithExile || exiledPlusTainted) {
+                        reason = '赏金客达成悬赏条件';
+                    }
+                }
             }
             if (reason) winners.push({ playerId: id, reason });
         }

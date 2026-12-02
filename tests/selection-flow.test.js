@@ -203,11 +203,20 @@ test('authority validates exile proposals, including self, offline and stale tar
     assert.ok((await f.handle('confirmExile', f.payload({ targetPlayerId: 'p2' }))).error);
 });
 
-test('new selection stages receive a new revision, including mission cancellation on disconnect', async () => {
+test('new selection stages receive a new revision, including cancelAction and mission cancellation on disconnect', async () => {
     const f = fixture('captainChoice');
     for (const actionType of ['mission', 'tribunal']) {
         const result = await f.handle('chooseAction', { actionType });
         assert.equal(result.room.game.selectionRevision, 2);
+        const cancelled = await f.gameManager.handleAuthoritativeAction({
+            action: 'cancelAction',
+            payload: { gameId: result.room.game.gameId, selectionRevision: result.room.game.selectionRevision },
+            senderPlayerId: 'p1',
+            room: result.room
+        });
+        assert.equal(cancelled.room.game.phase, 'captainChoice');
+        assert.equal(cancelled.room.game.actionType, null);
+        assert.equal(cancelled.room.game.selectionRevision, 3);
     }
     f.game.phase = 'mission';
     f.game.selectedTeam = ['p1', 'p2'];

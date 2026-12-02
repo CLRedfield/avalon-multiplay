@@ -32,6 +32,7 @@ for (const count of [5, 7, 10]) {
         }
         const host = clients[0];
         const template = host.config.preset('mist');
+        if (count === 5) template.variants[5].roleCounts = { merlin: 1, percival: 1, spy: 1, assassin: 1, morgana: 1 };
         template.variants[count].eventPool = ['double', 'rotation'];
         await host.rm.updateTemplate(template);
         await until(() => clients.every((client) => client.rm.latestSettings?.template?.id === 'mist'));

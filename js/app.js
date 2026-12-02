@@ -2,15 +2,23 @@ const App = {
     phaseTimers: {
         voteResult: null,
         missionResult: null,
+        roundSkill: null,
         assassinReconnect: null
     },
+    countdownIntervals: {
+        voteResult: null,
+        missionResult: null
+    },
+    nicknameKey: 'avalon_player_name_v1',
     roomActionPending: false,
     sessionRestorePending: true,
     orphanedGameAbortPending: false,
     pendingActions: new Set(),
 
     init() {
+        this.restoreSavedNickname();
         this.setupBrokerSelector();
+        this.applyInviteFromUrl();
         this.bindEvents();
         Workshop.init();
         UI.renderRuleSummaries();
@@ -20,6 +28,67 @@ const App = {
             this.sessionRestorePending = false;
             this.setHomeActionsBusy(false);
         });
+    },
+
+    restoreSavedNickname() {
+        const nameInput = document.getElementById('player-name');
+        if (!nameInput) return;
+        try {
+            const saved = localStorage.getItem(this.nicknameKey);
+            if (saved && !nameInput.value) nameInput.value = saved.slice(0, 12);
+        } catch (_) { /* Ignore storage restrictions */ }
+    },
+
+    saveNickname(name) {
+        if (!name) return;
+        try { localStorage.setItem(this.nicknameKey, name.slice(0, 12)); } catch (_) { /* Ignore */ }
+    },
+
+    applyInviteFromUrl() {
+        try {
+            const params = new URLSearchParams(window.location.search);
+            const roomParam = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+            const brokerParam = params.get('broker');
+            if (brokerParam && MQTTBrokerConfig.alternatives.includes(brokerParam)) {
+                const selected = MQTTBrokerConfig.setSelectedBroker(brokerParam);
+                const select = document.getElementById('broker-select');
+                if (select) select.value = selected;
+                this.updateBrokerSummaryLabel(selected);
+            }
+            if (roomParam.length === 4) {
+                const codeInput = document.getElementById('room-code');
+                const joinBtn = document.getElementById('join-room-btn');
+                const inviteBanner = document.getElementById('invite-banner');
+                const inviteText = document.getElementById('invite-banner-text');
+                if (codeInput) codeInput.value = roomParam;
+                if (joinBtn) {
+                    joinBtn.classList.remove('btn-secondary');
+                    joinBtn.classList.add('btn-primary');
+                    joinBtn.querySelector('span').textContent = `加入房间 ${roomParam}`;
+                }
+                if (inviteBanner && inviteText) {
+                    inviteBanner.hidden = false;
+                    inviteText.textContent = `📩 已自动填入邀请房间 ${roomParam} 并对齐联机服务器，确认昵称后点「加入房间」即可`;
+                }
+            }
+        } catch (_) { /* Ignore malformed URLs */ }
+    },
+
+    clearInviteQueryFromUrl() {
+        try {
+            if (!window.location.search) return;
+            const cleanUrl = window.location.pathname + window.location.hash;
+            window.history.replaceState(null, '', cleanUrl);
+            const inviteBanner = document.getElementById('invite-banner');
+            if (inviteBanner) inviteBanner.hidden = true;
+        } catch (_) { /* Ignore */ }
+    },
+
+    updateBrokerSummaryLabel(brokerUrl = MQTTBrokerConfig.getSelectedBroker()) {
+        const summaryLabel = document.getElementById('broker-summary-label');
+        if (summaryLabel) {
+            summaryLabel.textContent = `（当前：${MQTTBrokerConfig.getBrokerLabel(brokerUrl)}）`;
+        }
     },
 
     setHomeActionsBusy(isBusy) {
@@ -56,10 +125,13 @@ const App = {
             option.textContent = MQTTBrokerConfig.getBrokerLabel(brokerUrl);
             select.appendChild(option);
         });
-        select.value = MQTTBrokerConfig.getSelectedBroker();
+        const current = MQTTBrokerConfig.getSelectedBroker();
+        select.value = current;
+        this.updateBrokerSummaryLabel(current);
 
         select.addEventListener('change', () => {
             const selected = MQTTBrokerConfig.setSelectedBroker(select.value);
+            this.updateBrokerSummaryLabel(selected);
             UI.updateBrokerStatus('idle', `已选择 ${MQTTBrokerConfig.getBrokerLabel(selected)}`);
         });
 
@@ -92,7 +164,11 @@ const App = {
         });
 
         document.getElementById('player-name').addEventListener('keypress', (event) => {
-            if (event.key === 'Enter') this.createRoom();
+            if (event.key === 'Enter') {
+                const code = document.getElementById('room-code')?.value.trim();
+                if (code) this.joinRoom();
+                else this.createRoom();
+            }
         });
 
         document.getElementById('room-code').addEventListener('keypress', (event) => {
@@ -100,22 +176,40 @@ const App = {
         });
 
         document.getElementById('copy-code-btn').addEventListener('click', () => this.copyRoomCode());
+        document.getElementById('share-invite-btn')?.addEventListener('click', () => this.shareRoomInvite());
         document.getElementById('start-game-btn').addEventListener('click', () => this.startGame());
         document.getElementById('leave-room-btn').addEventListener('click', () => this.leaveRoom());
-
 
         document.getElementById('ready-btn').addEventListener('click', () => this.setReady());
         document.getElementById('vote-approve').addEventListener('click', () => this.castVote(true));
         document.getElementById('vote-reject').addEventListener('click', () => this.castVote(false));
+        document.getElementById('vote-continue-btn')?.addEventListener('click', () => this.proceedVoteResultNow());
         document.getElementById('mission-success').addEventListener('click', () => this.submitMissionCard(true));
-        document.getElementById('mission-fail').addEventListener('click', () => this.submitMissionCard(false));
+        document.getElementById('mission-fail').addEventListener('click', () => this.confirmAndSubmitFailCard());
+        document.getElementById('mission-continue-btn')?.addEventListener('click', () => this.proceedMissionResultNow());
         document.getElementById('inquisitor-btn').addEventListener('click', () => this.showInquisitorModal());
         document.getElementById('inquisitor-cancel').addEventListener('click', () => this.hideInquisitorModal());
+        document.getElementById('inquisitor-modal')?.addEventListener('click', (event) => {
+            if (event.target.id === 'inquisitor-modal') this.hideInquisitorModal();
+        });
         document.getElementById('return-lobby-btn').addEventListener('click', () => this.backToLobby());
+
+        document.getElementById('role-info-toggle')?.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this.toggleRolePanel();
+        });
+        document.addEventListener('click', (event) => {
+            const panel = document.getElementById('role-info-panel');
+            if (panel?.classList.contains('expanded') && !panel.contains(event.target)) {
+                this.collapseRolePanel();
+            }
+        });
+
         window.addEventListener('avalon-inquisitor-result', (event) => {
             const result = event.detail;
             if (!result) return;
-            UI.showToast(`${result.player} 在任务 ${result.mission} 提交了: ${result.vote}`, 6000);
+            const voteText = ['Fail', '失败', false].includes(result.vote) ? '失败' : '成功';
+            UI.showToast(`${result.player} 在第 ${result.mission} 场任务提交了：${voteText}牌`, 6000);
         });
     },
 
@@ -124,6 +218,7 @@ const App = {
             const restored = await RoomManager.restoreSession();
             if (!restored) return;
 
+            this.clearInviteQueryFromUrl();
             document.getElementById('display-room-code').textContent = restored.roomCode;
             this.updateLobbyPanels();
 
@@ -158,12 +253,64 @@ const App = {
         }
     },
 
+    clearCountdownInterval(intervalKey) {
+        if (this.countdownIntervals[intervalKey]) {
+            clearInterval(this.countdownIntervals[intervalKey]);
+            this.countdownIntervals[intervalKey] = null;
+        }
+    },
+
+    clearCountdownIntervals(exceptKeys = []) {
+        Object.keys(this.countdownIntervals).forEach((key) => {
+            if (!exceptKeys.includes(key)) {
+                this.clearCountdownInterval(key);
+            }
+        });
+    },
+
     clearPhaseTimers(exceptKeys = []) {
         Object.keys(this.phaseTimers).forEach((timerKey) => {
             if (!exceptKeys.includes(timerKey)) {
                 this.clearTimer(timerKey);
             }
         });
+        this.clearCountdownIntervals(exceptKeys);
+    },
+
+    startCountdown(intervalKey, elementId, seconds = 5) {
+        if (this.countdownIntervals[intervalKey]) return;
+        let countdown = seconds;
+        const countdownEl = document.getElementById(elementId);
+        if (countdownEl) countdownEl.textContent = countdown;
+        this.countdownIntervals[intervalKey] = setInterval(() => {
+            countdown--;
+            if (countdown >= 0 && countdownEl) {
+                countdownEl.textContent = countdown;
+            } else {
+                this.clearCountdownInterval(intervalKey);
+            }
+        }, 1000);
+    },
+
+    updateResultAdvanceButtons(game = GameManager.gameData) {
+        const voteBtn = document.getElementById('vote-continue-btn');
+        const missionBtn = document.getElementById('mission-continue-btn');
+        if (voteBtn) voteBtn.style.display = RoomManager.isHost && game?.phase === 'voteResult' ? 'block' : 'none';
+        if (missionBtn) missionBtn.style.display = RoomManager.isHost && game?.phase === 'missionResult' ? 'block' : 'none';
+    },
+
+    proceedVoteResultNow() {
+        if (!RoomManager.isHost || GameManager.gameData?.phase !== 'voteResult') return;
+        this.clearTimer('voteResult');
+        this.clearCountdownInterval('voteResult');
+        return this.runGameAction(() => GameManager._proceedAfterVoteResult(), '推进投票结果失败');
+    },
+
+    proceedMissionResultNow() {
+        if (!RoomManager.isHost || GameManager.gameData?.phase !== 'missionResult') return;
+        this.clearTimer('missionResult');
+        this.clearCountdownInterval('missionResult');
+        return this.runGameAction(() => GameManager._proceedAfterMissionResult(), '推进任务结果失败');
     },
 
     scheduleVoteResultAdvance() {
@@ -271,15 +418,18 @@ const App = {
 
         const name = document.getElementById('player-name').value.trim();
         if (!name) {
-            UI.showToast('请输入昵称');
+            UI.showToast('请先输入你的昵称');
+            document.getElementById('player-name')?.focus();
             return;
         }
 
+        this.saveNickname(name);
         this.roomActionPending = true;
         this.setHomeActionsBusy(true);
 
         try {
             const code = await RoomManager.createRoom(name);
+            this.clearInviteQueryFromUrl();
             document.getElementById('display-room-code').textContent = code;
             UI.showView('lobby');
             UI.renderLobbyPlayers(RoomManager.latestPlayers);
@@ -301,25 +451,29 @@ const App = {
         const code = document.getElementById('room-code').value.trim().toUpperCase();
 
         if (!name) {
-            UI.showToast('请输入昵称');
+            UI.showToast('请先输入你的昵称');
+            document.getElementById('player-name')?.focus();
             return;
         }
 
         if (!code) {
-            UI.showToast('请输入房间号');
+            UI.showToast('请输入 4 位房间号');
+            document.getElementById('room-code')?.focus();
             return;
         }
 
+        this.saveNickname(name);
         this.roomActionPending = true;
         this.setHomeActionsBusy(true);
 
         try {
             await RoomManager.joinRoom(code, name);
+            this.clearInviteQueryFromUrl();
             document.getElementById('display-room-code').textContent = code;
             UI.showView('lobby');
             UI.renderLobbyPlayers(RoomManager.latestPlayers);
             this.updateLobbyPanels();
-            UI.showToast('已加入房间');
+            UI.showToast('已加入房间 ' + code);
         } catch (error) {
             RoomManager._cleanup(true);
             UI.showToast('加入失败: ' + error.message);
@@ -329,34 +483,76 @@ const App = {
         }
     },
 
-    copyRoomCode() {
+    async copyTextToClipboard(text) {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(text);
+            return;
+        }
+        const input = document.createElement('textarea');
+        input.value = text;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        document.execCommand('copy');
+        document.body.removeChild(input);
+    },
+
+    async copyRoomCode() {
         const code = RoomManager.currentRoom;
         if (!code) return;
-
-        if (navigator.clipboard) {
-            navigator.clipboard.writeText(code);
-        } else {
-            const input = document.createElement('input');
-            input.value = code;
-            document.body.appendChild(input);
-            input.select();
-            document.execCommand('copy');
-            document.body.removeChild(input);
+        try {
+            await this.copyTextToClipboard(code);
+            UI.showToast('已复制房间号: ' + code);
+        } catch (_) {
+            UI.showToast('房间号: ' + code);
         }
+    },
 
-        UI.showToast('已复制房间号: ' + code);
+    buildInviteUrl() {
+        const url = new URL(window.location.href);
+        url.search = '';
+        url.hash = '';
+        url.searchParams.set('room', RoomManager.currentRoom);
+        const broker = database.brokerUrl || MQTTBrokerConfig.getSelectedBroker();
+        if (broker) url.searchParams.set('broker', broker);
+        return url.toString();
+    },
+
+    async shareRoomInvite() {
+        const code = RoomManager.currentRoom;
+        if (!code) return;
+        const inviteUrl = this.buildInviteUrl();
+        const shareText = `来玩阿瓦隆！房间号 ${code}，点击链接自动对齐服务器直接进房：${inviteUrl}`;
+        try {
+            await this.copyTextToClipboard(shareText);
+            UI.showToast('已复制邀请链接，可直接粘贴发给好友！', 4000);
+        } catch (_) { /* Fallback to share sheet if available */ }
+        if (navigator.share) {
+            try {
+                await navigator.share({ title: `阿瓦隆房间 ${code}`, text: `来玩阿瓦隆！房间号 ${code}`, url: inviteUrl });
+            } catch (_) { /* User dismissed native share sheet; clipboard already copied */ }
+        }
     },
 
     async leaveRoom() {
         if (this.roomActionPending) return;
-        if (!confirm('确定要离开当前房间吗？')) {
-            return;
-        }
+        const ok = await UI.confirmAction({
+            title: '退出当前房间？',
+            message: RoomManager.roomState === 'playing'
+                ? '当前对局正在进行中，退出后将按永久离场处理。确定离开吗？'
+                : '确定要离开当前等待大厅吗？',
+            confirmText: '确认退出',
+            danger: true
+        });
+        if (!ok) return;
 
         this.roomActionPending = true;
         try {
             await RoomManager.leaveRoom();
             this.clearPhaseTimers();
+            this.collapseRolePanel();
+            document.getElementById('role-info-panel').style.display = 'none';
             UI.showView('home');
             UI.showToast('已离开房间');
         } catch (error) {
@@ -378,7 +574,8 @@ const App = {
         await this.runGameAction(async () => {
             await RoomManager.setReady(true);
             document.getElementById('ready-btn').style.display = 'none';
-            UI.showToast('已准备，等待其他玩家');
+            UI.maskRoleCard();
+            UI.showToast('已隐藏身份并准备就绪');
         }, '准备失败');
     },
 
@@ -390,6 +587,20 @@ const App = {
         return this.runGameAction(() => GameManager.submitMissionCard(success), '提交任务牌失败');
     },
 
+    async confirmAndSubmitFailCard() {
+        const myRole = GameManager.getMyRole();
+        const remaining = GameManager.getRemainingFailUses(myRole);
+        const extra = Number.isFinite(remaining) ? `（提交后本局剩余 ${Math.max(0, remaining - 1)} 次破坏机会）` : '';
+        const ok = await UI.confirmAction({
+            title: '确认提交「失败牌」？',
+            message: `你即将暗中破坏本次任务${extra}。提交后不可撤回，确定继续吗？`,
+            confirmText: '确认破坏',
+            danger: true
+        });
+        if (!ok) return;
+        return this.submitMissionCard(false);
+    },
+
     voteInitiateTribunal(agree) {
         return GameManager.voteToInitiateTribunal(agree);
     },
@@ -399,9 +610,14 @@ const App = {
     },
 
     async assassinate(targetId) {
-        if (!confirm('确定刺杀这名玩家吗？')) {
-            return;
-        }
+        const targetName = GameManager.players?.[targetId]?.name || targetId;
+        const ok = await UI.confirmAction({
+            title: `刺杀「${targetName}」？`,
+            message: `若 ${targetName} 是梅林则坏人直接翻盘获胜，否则好人获胜。确认出刀吗？`,
+            confirmText: '确认刺杀',
+            danger: true
+        });
+        if (!ok) return;
 
         await this.runGameAction(() => GameManager.assassinate(targetId), '刺杀失败');
     },
@@ -423,7 +639,7 @@ const App = {
         if (modalDescription) {
             modalDescription.textContent = lastMission === null
                 ? '选择上一轮上车的玩家，查看其任务牌'
-                : `选择第 ${lastMission + 1} 轮上车的玩家，查看其提交的是成功还是失败`;
+                : `选择第 ${lastMission + 1} 场任务中的其他队员，私下查看其真实任务牌`;
         }
 
         UI.renderInquisitorTargets(GameManager.players, GameManager.gameData);
@@ -431,7 +647,8 @@ const App = {
     },
 
     hideInquisitorModal() {
-        document.getElementById('inquisitor-modal').style.display = 'none';
+        const modal = document.getElementById('inquisitor-modal');
+        if (modal) modal.style.display = 'none';
     },
 
     async useInquisitorSkill(targetId) {
@@ -448,7 +665,8 @@ const App = {
             return;
         }
 
-        UI.showToast(`${result.player} 在任务 ${result.mission} 提交了: ${result.vote}`, 5000);
+        const voteText = ['Fail', '失败', false].includes(result.vote) ? '失败' : '成功';
+        UI.showToast(`${result.player} 在第 ${result.mission} 场任务提交了：${voteText}牌`, 5000);
     },
 
     async backToLobby() {
@@ -457,33 +675,50 @@ const App = {
         }
 
         UI.showView('lobby');
+        this.collapseRolePanel();
         document.getElementById('role-info-panel').style.display = 'none';
     },
 
-    toggleRolePanel() {
-        document.getElementById('role-info-panel').classList.toggle('expanded');
+    collapseRolePanel() {
+        const panel = document.getElementById('role-info-panel');
+        if (!panel) return;
+        panel.classList.remove('expanded');
+        document.getElementById('role-info-toggle')?.setAttribute('aria-expanded', 'false');
+        const masked = document.getElementById('role-panel-masked');
+        const revealed = document.getElementById('role-panel-revealed');
+        if (masked) masked.hidden = false;
+        if (revealed) revealed.hidden = true;
     },
 
-    showRolePanel(role) {
-        if (!role) return;
-
+    toggleRolePanel() {
         const panel = document.getElementById('role-info-panel');
-        const header = panel.querySelector('.role-info-header');
+        if (!panel) return;
+        const willExpand = !panel.classList.contains('expanded');
+        panel.classList.toggle('expanded', willExpand);
+        document.getElementById('role-info-toggle')?.setAttribute('aria-expanded', String(willExpand));
+        const masked = document.getElementById('role-panel-masked');
+        const revealed = document.getElementById('role-panel-revealed');
+        if (masked) masked.hidden = willExpand;
+        if (revealed) revealed.hidden = !willExpand;
+    },
+
+    showRolePanel(role, playerNames = {}) {
+        const panel = document.getElementById('role-info-panel');
+        if (!panel) return;
+        if (!role || GameManager.gameData?.phase === 'ended' || GameManager.gameData?.phase === 'night') {
+            this.collapseRolePanel();
+            panel.style.display = 'none';
+            return;
+        }
 
         panel.style.display = 'block';
+        panel.dataset.team = role.team;
         document.getElementById('role-panel-icon').textContent = role.icon || '?';
-        document.getElementById('role-panel-name').textContent = role.name || 'Unknown';
+        document.getElementById('role-panel-name').textContent = role.name || '未知';
         document.getElementById('role-panel-desc').textContent = UI.getRoleDescription(role);
-
-        header.style.borderLeftWidth = '4px';
-        header.style.borderLeftStyle = 'solid';
-
-        if (role.team === 'good') {
-            header.style.borderLeftColor = 'var(--accent-blue)';
-        } else if (role.team === 'evil') {
-            header.style.borderLeftColor = 'var(--accent-red)';
-        } else {
-            header.style.borderLeftColor = 'var(--accent-gold)';
+        const nightEl = document.getElementById('role-panel-night');
+        if (nightEl) {
+            nightEl.innerHTML = UI.buildPrivateIntelLines(GameManager.privateNightInfo, playerNames, GameManager.gameData);
         }
     },
 
@@ -499,6 +734,10 @@ const App = {
 
     chooseAction(actionType) {
         return this.runGameAction(() => GameManager.chooseActionType(actionType));
+    },
+
+    cancelActionChoice() {
+        return this.runGameAction(() => GameManager.cancelActionChoice(), '返回重选失败');
     },
 
     confirmTeamForVote() {
@@ -528,6 +767,8 @@ window.onPlayersChange = (players) => {
     ) {
         RoomManager._cleanup(true);
         App.clearPhaseTimers();
+        App.collapseRolePanel();
+        document.getElementById('role-info-panel').style.display = 'none';
         UI.showView('home');
         UI.showToast('你已不在当前房间');
         return;
@@ -558,6 +799,7 @@ window.onPlayersChange = (players) => {
 window.onHostChange = () => {
     App.updateLobbyPanels();
     if (GameManager.gameData?.phase === 'ended') App.updateResultControls();
+    App.updateResultAdvanceButtons();
     App.resumeHostControlledPhase();
     App.abortOrphanedGameIfNeeded();
 };
@@ -573,6 +815,7 @@ window.onRoomStateChange = (state) => {
         UI.showView('lobby');
         UI.renderLobbyPlayers(RoomManager.latestPlayers);
         App.updateLobbyPanels();
+        App.collapseRolePanel();
         document.getElementById('role-info-panel').style.display = 'none';
     }
 };
@@ -583,6 +826,9 @@ window.onSettingsChange = (settings) => {
 };
 
 window.onGameChange = (game) => {
+    const previousPhase = App._lastRenderedPhase;
+    App._lastRenderedPhase = game?.phase || null;
+
     GameManager.gameData = game;
     Workshop.updateGame(game);
     PlayerNotes.useGame(database.brokerUrl, RoomManager.currentRoom, RoomManager.playerId, game);
@@ -590,6 +836,8 @@ window.onGameChange = (game) => {
 
     if (!game) {
         App.clearPhaseTimers();
+        App.hideInquisitorModal();
+        App.collapseRolePanel();
         return;
     }
 
@@ -605,67 +853,81 @@ window.onGameChange = (game) => {
         playerNames[playerId] = player.name;
     }
 
+    if (previousPhase && previousPhase !== game.phase) {
+        App.collapseRolePanel();
+    }
+
+    if (!['captainChoice', 'selectTeam', 'selectExile'].includes(game.phase)) {
+        App.hideInquisitorModal();
+    }
+
     App.clearPhaseTimers(
         game.phase === 'voteResult' ? ['voteResult']
             : game.phase === 'missionResult' ? ['missionResult']
             : game.phase === 'roundSkill' ? ['roundSkill']
             : []
     );
+    App.updateResultAdvanceButtons(game);
+    App.showRolePanel(GameManager.getMyRole(game), playerNames);
 
     switch (game.phase) {
         case 'roundSkill': {
             Workshop.renderSkill(game);
-            App.showRolePanel(GameManager.getMyRole(game));
             App.scheduleSkillsAdvance();
             break;
         }
         case 'night': {
             const myRole = GameManager.getMyRole(game);
             UI.renderRoleCard(myRole, GameManager.privateNightInfo, playerNames);
-            if (!myRole) document.getElementById('role-name').textContent = '正在安全接收身份...';
             UI.showView('role');
             UI.renderRoleReadyStatus(GameManager.players, game);
-            App.showRolePanel(myRole);
             break;
         }
 
         case 'captainChoice': {
             UI.showView('game');
-            App.showRolePanel(GameManager.getMyRole(game));
             UI.renderMissionTrack(game.missionResults, game.currentMission, game.playerOrder.length);
             UI.renderRejectTrack(game.rejectCount || 0);
 
             const captain = GameManager.getCaptain(game);
-            document.getElementById('game-status-text').textContent = '队长选择本轮行动';
-            document.getElementById('captain-info').textContent = `当前队长: ${captain.name}`;
+            const canExile = GameManager.canExile(game);
+            document.getElementById('game-status-text').textContent = '轮到队长选择本轮行动';
+            document.getElementById('captain-info').textContent = `👑 当前队长：${captain.name}`;
 
             UI.renderGamePlayers(GameManager.players, game, false, null);
 
             if (GameManager.isCaptain(game)) {
+                const exileReason = !game.rules?.exileEnabled ? '本局未开启放逐'
+                    : GameManager.eventId(game) === 'truce' ? '受「暂缓放逐」事件限制'
+                    : `放逐次数已达上限（${game.rules.maxExiles} 次）`;
                 UI.renderActionPanel(`
-                    <p style="text-align: center; margin-bottom: 16px;">请选择本轮行动</p>
+                    <p style="text-align: center; font-weight: 600; margin-bottom: 12px;">你是本轮队长，请选择行动：</p>
                     <div class="action-choice">
-                        <button class="btn btn-primary" onclick="App.chooseAction('mission')">
-                            <span>发起任务</span>
+                        <button class="btn btn-primary" type="button" onclick="App.chooseAction('mission')">
+                            <span>🚀 发起任务</span>
                         </button>
-                        <button class="btn btn-danger" onclick="App.chooseAction('tribunal')" ${GameManager.canExile(game) ? '' : 'disabled'}>
-                            <span>发起放逐</span>
+                        <button class="btn btn-danger" type="button" onclick="App.chooseAction('tribunal')" ${canExile ? '' : 'disabled'}>
+                            <span>⚖️ 发起放逐</span>
                         </button>
                     </div>
+                    <p class="hint" style="text-align: center; margin: 10px 0 0;">
+                        ${canExile ? '提示：放逐过半赞成即令目标出局，不消耗任务场次；若被否决同样累计否决次数。' : `当前不可发起放逐（${exileReason}）。`}
+                    </p>
                 `);
             } else {
                 UI.renderActionPanel(`
                     <p style="text-align: center; color: var(--text-secondary);">
-                        等待队长选择行动...
+                        等待队长 <strong>${UI.escapeHTML(captain.name)}</strong> 选择发起任务或放逐…
                     </p>
                 `);
             }
+
+            UI.updateInquisitorButton(GameManager.canUseInquisitorSkill());
             break;
         }
 
         case 'selectTeam': {
             UI.showView('game');
-            App.showRolePanel(GameManager.getMyRole(game));
             UI.renderMissionTrack(game.missionResults, game.currentMission, game.playerOrder.length);
             UI.renderRejectTrack(game.rejectCount || 0);
 
@@ -675,26 +937,31 @@ window.onGameChange = (game) => {
             const selectionView = GameManager.getSelectionView(game);
             const submitting = !!GameManager.selectionDraft?.submitting;
             const selectedCount = (selectionView.selectedTeam || []).length;
+            const constraintErr = isCaptain && selectedCount === teamSize
+                ? GameManager.teamConstraintError(game, selectionView.selectedTeam)
+                : null;
 
-            document.getElementById('game-status-text').textContent = '队长选择任务队员';
-            document.getElementById('captain-info').textContent = `当前队长: ${captain.name}`;
+            document.getElementById('game-status-text').textContent = isCaptain ? '请点选下方名片组建队伍' : '队长正在挑选任务队员';
+            document.getElementById('captain-info').textContent = `👑 当前队长：${captain.name}`;
 
             UI.renderGamePlayers(GameManager.players, selectionView, isCaptain && !submitting, (playerId) => App.selectTeamMember(playerId));
 
             if (isCaptain) {
+                const canReturn = GameManager.canExile(game);
                 UI.renderActionPanel(`
-                    <p style="text-align: center; margin-bottom: 12px;">
-                        选择 ${teamSize} 名队员（已选 ${selectedCount}/${teamSize}）
+                    <p style="text-align: center; font-weight: 600; margin-bottom: 6px;">
+                        需选 ${teamSize} 名队员（已选 ${selectedCount} / ${teamSize}）
                     </p>
-                    <p class="hint">本地选择，确认后向全员公布队伍</p>
-                    <button class="btn btn-primary" onclick="App.confirmTeamForVote()" ${selectedCount === teamSize && !submitting ? '' : 'disabled'}>
-                        <span>${submitting ? '正在提交…' : '确认队伍并投票'}</span>
+                    ${constraintErr ? `<p class="vote-meta-alert" style="text-align: center; font-size: 0.84rem; margin-bottom: 6px;">⚠️ ${UI.escapeHTML(constraintErr)}</p>` : '<p class="hint" style="text-align: center;">点选下方玩家卡片（选人草稿在点击确认前不会公开）</p>'}
+                    <button class="btn btn-primary" type="button" onclick="App.confirmTeamForVote()" ${selectedCount === teamSize && !constraintErr && !submitting ? '' : 'disabled'}>
+                        <span>${submitting ? '正在提交…' : '确认队伍并发起投票'}</span>
                     </button>
+                    ${canReturn ? `<button class="btn btn-secondary" type="button" onclick="App.cancelActionChoice()" ${submitting ? 'disabled' : ''}><span>← 返回重选行动</span></button>` : ''}
                 `);
             } else {
                 UI.renderActionPanel(`
                     <p style="text-align: center; color: var(--text-secondary);">
-                        等待队长选择队员...
+                        等待队长 <strong>${UI.escapeHTML(captain.name)}</strong> 挑选 ${teamSize} 名队员…
                     </p>
                 `);
             }
@@ -705,7 +972,6 @@ window.onGameChange = (game) => {
 
         case 'selectExile': {
             UI.showView('game');
-            App.showRolePanel(GameManager.getMyRole(game));
             UI.renderMissionTrack(game.missionResults, game.currentMission, game.playerOrder.length);
             UI.renderRejectTrack(game.rejectCount || 0);
 
@@ -714,28 +980,33 @@ window.onGameChange = (game) => {
             const selectionView = GameManager.getSelectionView(game);
             const submitting = !!GameManager.selectionDraft?.submitting;
             const hasTarget = !!selectionView.exileTarget;
-            const targetName = hasTarget ? (GameManager.players[selectionView.exileTarget]?.name || selectionView.exileTarget) : '未选择';
+            const targetName = hasTarget ? (GameManager.players[selectionView.exileTarget]?.name || selectionView.exileTarget) : '请点击下方玩家选择';
 
-            document.getElementById('game-status-text').textContent = '队长选择放逐目标';
-            document.getElementById('captain-info').textContent = `当前队长: ${captain.name}`;
+            document.getElementById('game-status-text').textContent = isCaptain ? '请点选一名要放逐的玩家' : '队长正在选择放逐目标';
+            document.getElementById('captain-info').textContent = `👑 当前队长：${captain.name}`;
 
             UI.renderExileTargetSelection(GameManager.players, selectionView, isCaptain && !submitting, (playerId) => App.selectExileTarget(playerId));
 
             if (isCaptain) {
                 UI.renderActionPanel(`
-                    <p style="text-align: center; margin-bottom: 12px;">放逐目标: ${UI.escapeHTML(targetName)}</p>
-                    <p class="hint">本地选择，确认后向全员公布目标</p>
-                    <button class="btn btn-danger" onclick="App.confirmExileForVote()" ${hasTarget && !submitting ? '' : 'disabled'}>
-                        <span>${submitting ? '正在提交…' : '确认放逐并投票'}</span>
+                    <p style="text-align: center; font-weight: 600; margin-bottom: 6px;">放逐目标：${UI.escapeHTML(targetName)}</p>
+                    <p class="hint" style="text-align: center;">不能选择自己；点击确认后全员过半赞成即放逐该玩家</p>
+                    <button class="btn btn-danger" type="button" onclick="App.confirmExileForVote()" ${hasTarget && !submitting ? '' : 'disabled'}>
+                        <span>${submitting ? '正在提交…' : '确认放逐目标并发起投票'}</span>
+                    </button>
+                    <button class="btn btn-secondary" type="button" onclick="App.cancelActionChoice()" ${submitting ? 'disabled' : ''}>
+                        <span>← 返回重选行动</span>
                     </button>
                 `);
             } else {
                 UI.renderActionPanel(`
                     <p style="text-align: center; color: var(--text-secondary);">
-                        等待队长选择放逐目标...
+                        等待队长 <strong>${UI.escapeHTML(captain.name)}</strong> 选择放逐目标…
                     </p>
                 `);
             }
+
+            UI.updateInquisitorButton(GameManager.canUseInquisitorSkill());
             break;
         }
 
@@ -743,18 +1014,22 @@ window.onGameChange = (game) => {
             UI.showView('vote');
             const hasVoted = game.votes?.[RoomManager.playerId] !== undefined;
             const activePlayers = GameManager.getActivePlayerIds(game);
+            const isActive = activePlayers.includes(RoomManager.playerId);
 
-            if (hasVoted) {
+            if (hasVoted || !isActive) {
                 const votedCount = Object.keys(game.votes || {}).filter((playerId) => activePlayers.includes(playerId)).length;
-                UI.showVoteWaiting(votedCount, activePlayers.length);
+                const waitingNames = activePlayers
+                    .filter((pid) => game.votes?.[pid] === undefined)
+                    .map((pid) => playerNames[pid] || pid);
+                UI.showVoteWaiting(votedCount, activePlayers.length, waitingNames);
                 break;
             }
 
             if (game.voteType === 'mission') {
-                UI.renderVoteView(game.selectedTeam || [], GameManager.players, '是否同意这次任务队伍出发？');
+                UI.renderVoteView(game.selectedTeam || [], GameManager.players, '是否同意这次任务队伍出发？', game);
             } else if (game.voteType === 'exile') {
                 const targetName = GameManager.players[game.exileTarget]?.name || '未知';
-                UI.renderExileVoteView(targetName, '是否同意放逐这名玩家？');
+                UI.renderExileVoteView(targetName, '是否同意放逐这名玩家？', game);
             }
             break;
         }
@@ -780,43 +1055,42 @@ window.onGameChange = (game) => {
 
             const resultStatus = document.getElementById('vote-result-status');
             if (game.voteResultApproved) {
-                resultStatus.textContent = `投票通过 (${game.voteResultApproves} : ${game.voteResultRejects})`;
+                resultStatus.textContent = `✅ 提案通过 (${game.voteResultApproves} 赞成 : ${game.voteResultRejects} 反对)`;
                 resultStatus.style.color = 'var(--accent-green)';
             } else {
-                resultStatus.textContent = `投票否决 (${game.voteResultApproves} : ${game.voteResultRejects})`;
+                resultStatus.textContent = `❌ 提案否决 (${game.voteResultApproves} 赞成 : ${game.voteResultRejects} 反对)`;
                 resultStatus.style.color = 'var(--accent-red)';
             }
 
-            let countdown = 5;
-            const countdownEl = document.getElementById('vote-countdown-num');
-            countdownEl.textContent = countdown;
-
-            const countdownInterval = setInterval(() => {
-                countdown--;
-                if (countdown >= 0) {
-                    countdownEl.textContent = countdown;
-                } else {
-                    clearInterval(countdownInterval);
-                }
-            }, 1000);
-
+            App.startCountdown('voteResult', 'vote-countdown-num', 5);
             App.scheduleVoteResultAdvance();
             break;
         }
 
         case 'mission': {
             UI.showView('mission');
-            const isOnTeam = (game.selectedTeam || []).includes(RoomManager.playerId);
+            const selectedTeam = game.selectedTeam || [];
+            const isOnTeam = selectedTeam.includes(RoomManager.playerId);
             const myRole = GameManager.getMyRole(game);
             const canFail = GameManager.canRoleSubmitFail(myRole, RoomManager.playerId, game);
+            const remainingFails = GameManager.getRemainingFailUses(myRole, RoomManager.playerId, game);
+            const waitingNames = selectedTeam
+                .filter((pid) => !game.missionSubmitted?.[pid])
+                .map((pid) => playerNames[pid] || pid);
 
             if (game.missionSubmitted?.[RoomManager.playerId]) {
-                document.getElementById('mission-instruction').textContent = '等待其他队员完成任务...';
+                document.getElementById('mission-instruction').textContent = '✓ 你的任务牌已加密提交';
+                const failHint = document.getElementById('mission-fail-hint');
+                if (failHint) failHint.style.display = 'none';
                 document.getElementById('mission-success').style.display = 'none';
                 document.getElementById('mission-fail').style.display = 'none';
                 document.getElementById('mission-waiting').style.display = 'block';
+                const waitingNamesEl = document.getElementById('mission-waiting-names');
+                if (waitingNamesEl) {
+                    waitingNamesEl.textContent = waitingNames.length ? `尚未出牌队员：${waitingNames.join('、')}` : '';
+                }
             } else {
-                UI.renderMissionView(isOnTeam, canFail);
+                UI.renderMissionView(isOnTeam, canFail, myRole, remainingFails, waitingNames);
             }
             break;
         }
@@ -828,26 +1102,14 @@ window.onGameChange = (game) => {
 
             const resultStatus = document.getElementById('mission-result-status');
             if (game.missionResultSuccess) {
-                resultStatus.textContent = `任务成功 · 计 ${game.missionWeights?.[game.currentMission] || 1} 点`;
+                resultStatus.textContent = `🎉 任务成功 · 计 ${game.missionWeights?.[game.currentMission] || 1} 点进度`;
                 resultStatus.style.color = 'var(--accent-green)';
             } else {
-                resultStatus.textContent = `任务失败 · 计 ${game.missionWeights?.[game.currentMission] || 1} 点`;
+                resultStatus.textContent = `💥 任务失败 · 计 ${game.missionWeights?.[game.currentMission] || 1} 点进度`;
                 resultStatus.style.color = 'var(--accent-red)';
             }
 
-            let countdown = 5;
-            const countdownEl = document.getElementById('mission-countdown-num');
-            countdownEl.textContent = countdown;
-
-            const countdownInterval = setInterval(() => {
-                countdown--;
-                if (countdown >= 0) {
-                    countdownEl.textContent = countdown;
-                } else {
-                    clearInterval(countdownInterval);
-                }
-            }, 1000);
-
+            App.startCountdown('missionResult', 'mission-countdown-num', 5);
             App.scheduleMissionResultAdvance();
             break;
         }

@@ -451,6 +451,7 @@ const RoomManager = {
                         roleId: roles[playerId],
                         nightInfo: getNightInfo(roleAssignments[playerId], roleAssignments, playerId),
                         neutralFailUsed: false,
+                        neutralFailCount: 0,
                         expansion: GameManager.expansionForPlayer(preparedSecrets, playerId)
                     };
                     preparedSecrets.privateStates[playerId] = value;
@@ -535,6 +536,7 @@ const RoomManager = {
         GameManager.privateNightInfo = [];
         GameManager.privateGameId = null;
         GameManager.privateNeutralFailUsed = false;
+        GameManager.privateNeutralFailCount = 0;
         GameManager.privateExpansion = null;
         GameManager.privateInquisitorUsed = false;
     },
@@ -657,6 +659,8 @@ const RoomManager = {
             GameManager.privateRoleId = null;
             GameManager.privateGameId = null;
             GameManager.privateNightInfo = [];
+            GameManager.privateNeutralFailUsed = false;
+            GameManager.privateNeutralFailCount = 0;
             GameManager.privateExpansion = null;
             GameManager.privateInquisitorUsed = false;
             GameManager.lastPrivateInquisitorResult = null;
