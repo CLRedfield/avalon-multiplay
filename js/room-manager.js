@@ -158,7 +158,7 @@ const RoomManager = {
             createdAt: Date.now(),
             brokerUrl: database.brokerUrl,
             settings: {
-                template: GameConfig.preset('legacy')
+                template: GameConfig.preset('classic')
             },
             players: {
                 [this.playerId]: {
@@ -514,6 +514,10 @@ const RoomManager = {
 
             const players = room.players || {};
             Object.keys(players).forEach((playerId) => {
+                if (players[playerId]?.left) {
+                    delete players[playerId];
+                    return;
+                }
                 players[playerId].isReady = false;
                 players[playerId].isExiled = false;
             });

@@ -2,15 +2,25 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { engine, clone } = require('./helpers/game-fixture');
 
-for (const preset of ['legacy', 'light', 'mist', 'council', 'neutral', 'chaos']) {
+for (const preset of ['classic', 'legacy', 'light', 'mist', 'council', 'neutral', 'chaos']) {
     for (let count = 5; count <= 10; count++) {
         test(`${preset}: ${count} players can compile, assign and finish a full game`, async () => {
             const f = engine({ preset, count });
             assert.equal(f.config.validate(f.game.rules).length, 0);
             assert.equal(Object.keys(f.secrets.roles).length, count);
+            if (preset === 'classic') {
+                assert.equal(f.game.rules.neutralSlots, 0);
+                assert.equal(f.game.rules.neutralPool.length, 0);
+                assert.equal(f.game.rules.exileEnabled, false);
+                assert.equal(f.game.rules.eventPool.length, 0);
+                assert.ok(Object.values(f.secrets.roles).every((r) => f.config.role(r).team !== 'neutral'));
+            }
             assert.equal(new Set(Object.values(f.secrets.roles).filter((role) => !['loyal', 'minion'].includes(role))).size,
                 Object.values(f.secrets.roles).filter((role) => !['loyal', 'minion'].includes(role)).length);
             await f.begin();
+            if (preset === 'classic') {
+                assert.equal(f.game.phase, 'captainChoice');
+            }
             for (let i = 0; i < 5 && !['assassin', 'ended'].includes(f.game.phase); i++) await f.mission();
             if (f.game.phase === 'assassin') {
                 const assassin = f.ids.find((id) => f.secrets.roles[id] === 'assassin');

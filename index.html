@@ -6,38 +6,26 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Avalon - 多人在线投票推理游戏">
     <title>Avalon - 阿瓦隆</title>
-    <link rel="stylesheet" href="css/styles.css?v=20261202-2">
-    <link rel="stylesheet" href="css/workshop.css?v=20261202-2">
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="css/styles.css?v=20261221-6">
+    <link rel="stylesheet" href="css/workshop.css?v=20261221-6">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- MQTT.js browser bundle -->
     <script src="https://unpkg.com/mqtt@5.15.2/dist/mqtt.min.js"></script>
 </head>
 
 <body>
     <div id="app">
-        <header id="top-chrome" class="top-chrome">
-            <div id="connection-banner" class="connection-banner" hidden>
-                <span id="connection-message" role="status" aria-live="polite"></span>
-                <div class="connection-actions">
-                    <button id="reconnect-btn" type="button" hidden>重连</button>
-                    <button id="player-notes-btn" class="player-notes-launcher" type="button" hidden>📝 标记</button>
-                </div>
-            </div>
-            <nav id="game-reference-tools" class="reference-bar" aria-label="本局参考" hidden>
-                <button type="button" data-reference="guide">📖 怎么玩</button>
-                <button type="button" data-reference="roles">🎭 本局角色</button>
-                <button type="button" data-reference="intel">🕵️ 我的情报</button>
-                <button type="button" data-reference="history">🕒 记录/复盘</button>
-            </nav>
-        </header>
-        <div id="round-context" class="round-context" hidden></div>
-
         <!-- 首页 -->
         <div id="home-view" class="view active">
-            <div class="container">
+            <div class="container home-container">
                 <div class="logo">
-                    <h1>🏰 Avalon</h1>
-                    <p class="subtitle">阿瓦隆 · 手机多人投票推理桌游</p>
+                    <div class="hero-avatar-trio" aria-hidden="true">
+                        <img src="assets/avatars/seat-3.png" alt="">
+                        <img src="assets/avatars/seat-1.png" class="hero-avatar-center" alt="">
+                        <img src="assets/avatars/seat-4.png" alt="">
+                    </div>
+                    <h1>阿瓦隆 <span>AVALON</span></h1>
+                    <p class="subtitle">5—10 人手机语音推理桌游</p>
                     <div class="home-guide-links">
                         <button type="button" class="pill-link-btn" data-reference="guide">📖 30 秒新手规则</button>
                         <button type="button" class="pill-link-btn" data-reference="roles">🎭 角色与事件图鉴</button>
@@ -45,30 +33,30 @@
                 </div>
 
                 <div id="invite-banner" class="invite-banner" hidden>
-                    <span id="invite-banner-text">已识别好友房间邀请，输入昵称即可直接加入</span>
+                    <span id="invite-banner-text">已识别好友房间邀请，确认昵称即可直接加入</span>
                 </div>
 
-                <div class="glass card">
-                    <input type="text" id="player-name" placeholder="输入你的昵称（自动记住）" maxlength="12" autocomplete="nickname">
+                <div class="surface-card">
+                    <label class="field-label" for="player-name">你的昵称</label>
+                    <input type="text" id="player-name" placeholder="输入昵称（自动记住）" maxlength="12" autocomplete="nickname">
 
-                    <div id="join-first-group" class="home-action-group">
-                        <div class="room-code-row">
-                            <input type="text" id="room-code" placeholder="输入 4 位房间号" maxlength="4" autocapitalize="characters" autocomplete="off">
-                            <button id="join-room-btn" class="btn btn-secondary">
-                                <span>加入房间</span>
-                            </button>
-                        </div>
+                    <label class="field-label" for="room-code">加入好友房间</label>
+                    <div class="room-code-row">
+                        <input type="text" id="room-code" placeholder="输入 4 位房间号" maxlength="4" autocapitalize="characters" autocomplete="off">
+                        <button id="join-room-btn" class="btn btn-secondary" type="button">
+                            <span>加入房间</span>
+                        </button>
                     </div>
 
-                    <div class="divider"><span>或由你做房主</span></div>
+                    <div class="divider"><span>或者自己开房</span></div>
 
-                    <button id="create-room-btn" class="btn btn-primary">
-                        <span>创建新房间</span>
+                    <button id="create-room-btn" class="btn btn-primary" type="button">
+                        <span>✨ 创建新房间</span>
                     </button>
 
                     <details class="broker-details">
-                        <summary>联机服务器设置 <span id="broker-summary-label" class="broker-summary-label"></span></summary>
-                        <p class="hint" style="margin-top: 8px;">同一房间的玩家需在同一服务器；用房主分享的邀请链接进入会自动匹配。</p>
+                        <summary>联机节点 <span id="broker-summary-label" class="broker-summary-label"></span></summary>
+                        <p class="hint" style="margin-top: 6px;">同一房间需在同一节点；点好友邀请链接进入会自动对齐。</p>
                         <select id="broker-select" class="broker-select" aria-label="联机服务器"></select>
                     </details>
                     <div id="broker-status" class="broker-status" data-state="idle">
@@ -79,316 +67,173 @@
             </div>
         </div>
 
-        <!-- 大厅 -->
+        <!-- 房间候场大厅 -->
         <div id="lobby-view" class="view">
-            <div class="container">
-                <div class="glass card lobby-invite-card">
-                    <div class="room-header">
-                        <span class="room-code-caption">房间号</span>
-                        <span id="display-room-code">----</span>
-                        <button id="copy-code-btn" class="btn-icon" type="button" title="复制房间号" aria-label="复制房间号">📋</button>
+            <div class="container lobby-container">
+                <div class="surface-card lobby-invite-card">
+                    <div class="lobby-room-top">
+                        <div>
+                            <span class="eyebrow">等待玩家入座</span>
+                            <div class="room-code-line">
+                                <span class="room-word">房间</span>
+                                <span id="display-room-code">----</span>
+                                <button id="copy-code-btn" class="icon-chip-btn" type="button" title="复制纯房间号">复制号</button>
+                            </div>
+                        </div>
+                        <button id="leave-room-btn" class="icon-chip-btn danger-chip" type="button">退出</button>
                     </div>
-                    <div class="invite-actions">
-                        <button id="share-invite-btn" class="btn btn-primary btn-compact" type="button">
-                            <span>🔗 复制邀请链接（推荐发给好友）</span>
-                        </button>
-                    </div>
-                    <p class="hint" style="text-align: center; margin: 8px 0 0;">好友点开链接会自动匹配服务器并填好房间号</p>
-                </div>
-
-                <div class="glass card">
-                    <div class="section-heading" style="margin-bottom: 12px;">
-                        <h3>玩家座位 <span id="player-count">(0/10)</span></h3>
-                        <span class="hint" style="margin: 0;">按入房顺序轮换队长</span>
-                    </div>
-                    <ul id="player-list" class="player-list"></ul>
-                </div>
-
-                <!-- 玩法与角色说明 -->
-                <section id="workshop-lobby" class="glass card workshop-lobby" aria-label="本局玩法"></section>
-
-                <!-- 房主面板 -->
-                <div id="host-panel" class="glass card" style="display: none;">
-                    <button id="start-game-btn" class="btn btn-success" disabled>
-                        <span>开始游戏 (需要5人)</span>
+                    <button id="share-invite-btn" class="btn btn-primary btn-compact" type="button" style="margin-top: 10px;">
+                        <span>🔗 复制邀请链接发给好友</span>
                     </button>
+                    <p class="hint" style="text-align: center; margin: 6px 0 0;">好友点开链接自动对齐节点并填好房间号</p>
                 </div>
 
-                <!-- 非房主面板 -->
-                <div id="guest-panel" class="glass card" style="display: none;">
-                    <p class="waiting-text">等待房主开始游戏…</p>
-                    <p class="hint" style="text-align: center; margin: 6px 0 0;">可点击上方角色标签提前熟悉技能说明</p>
-                </div>
-
-                <button id="leave-room-btn" class="btn btn-secondary" type="button">
-                    <span>退出房间</span>
-                </button>
-            </div>
-        </div>
-
-        <!-- 角色查看 -->
-        <div id="role-view" class="view">
-            <div class="container">
-                <div class="role-reveal">
-                    <p class="eyebrow" style="text-align: center;">夜间确认身份 · 请注意身边防窥</p>
-                    <div id="my-role-card" class="glass role-card">
-                        <div id="role-icon" class="role-icon">❓</div>
-                        <h2 id="role-name">点击翻开身份牌</h2>
-                        <p id="role-description" class="role-desc">确认周围没人偷看屏幕后点击查看</p>
-                        <div id="role-info" class="role-info"></div>
-                    </div>
-                    <button id="ready-btn" class="btn btn-primary" style="display: none; margin-top: 18px;">
-                        <span>我已记住并隐藏身份，准备开始</span>
-                    </button>
-                </div>
-
-                <div class="glass card ready-status-wrapper">
+                <div class="surface-card">
                     <div class="section-heading" style="margin-bottom: 10px;">
-                        <h3 style="font-size: 1rem;">准备进度</h3>
-                        <span id="ready-progress" class="hint" style="margin: 0;"></span>
+                        <h3>麦序座位 <span id="player-count">(0/10)</span></h3>
+                        <span class="hint" style="margin: 0;">按座位号顺时针轮换队长</span>
                     </div>
-                    <div id="ready-status"></div>
-                    <p id="ready-waiting-names" class="waiting-names"></p>
-                </div>
-            </div>
-        </div>
-
-        <!-- 游戏主界面 -->
-        <div id="game-view" class="view">
-            <div class="container">
-                <!-- 任务进度 -->
-                <div class="mission-track" aria-label="五场任务进度">
-                    <div id="mission-1" class="mission"><span>2</span></div>
-                    <div id="mission-2" class="mission"><span>3</span></div>
-                    <div id="mission-3" class="mission"><span>2</span></div>
-                    <div id="mission-4" class="mission"><span>3</span></div>
-                    <div id="mission-5" class="mission"><span>3</span></div>
-                </div>
-                <p id="mission-track-hint" class="mission-track-hint"></p>
-
-                <!-- 否决次数 -->
-                <div class="reject-track">
-                    <span>连续否决:</span>
-                    <div class="reject-markers">
-                        <div id="reject-1" class="reject-marker"></div>
-                        <div id="reject-2" class="reject-marker"></div>
-                        <div id="reject-3" class="reject-marker"></div>
-                        <div id="reject-4" class="reject-marker"></div>
-                        <div id="reject-5" class="reject-marker"></div>
-                    </div>
-                    <span id="reject-track-label" class="reject-track-label"></span>
+                    <ul id="player-list" class="lobby-seat-grid"></ul>
                 </div>
 
-                <!-- 游戏状态 -->
-                <div class="glass card game-status">
-                    <p id="game-status-text">队长选择队伍</p>
-                    <p id="captain-info" class="captain-info"></p>
-                </div>
+                <!-- 玩法与角色配方 -->
+                <section id="workshop-lobby" class="surface-card workshop-lobby" aria-label="本局玩法"></section>
 
-                <!-- 操作面板（紧跟状态提示，在手机上无需滑到底部就能看见当前该干嘛） -->
-                <div id="action-panel" class="glass card action-panel"></div>
-
-                <!-- 玩家区域 -->
-                <div id="game-players" class="game-players"></div>
-
-                <!-- 审判官按钮 -->
-                <button id="inquisitor-btn" class="inquisitor-btn" type="button" style="display: none;">
-                    🔍 审判查验
-                </button>
-            </div>
-        </div>
-
-        <!-- 投票界面 -->
-        <div id="vote-view" class="view">
-            <div class="container">
-                <div class="glass card vote-card">
-                    <h2 id="vote-title">队伍表决</h2>
-                    <p id="vote-description">是否同意此次任务队伍出发？</p>
-                    <div id="vote-meta" class="vote-meta"></div>
-                    <div id="vote-team" class="vote-team"></div>
-                    <p class="hint" style="margin-top: -6px;">点击队员名片可查看或记录你的私密标记</p>
-                    <div class="vote-buttons">
-                        <button id="vote-approve" class="btn btn-success" type="button">
-                            <span>👍 赞成</span>
-                        </button>
-                        <button id="vote-reject" class="btn btn-danger" type="button">
-                            <span>👎 反对</span>
-                        </button>
-                    </div>
-                    <div id="vote-waiting" class="vote-waiting" style="display: none;">
-                        <p>已收到你的表决，等待其他玩家…</p>
-                        <p class="vote-progress"><span id="votes-cast">0</span>/<span id="votes-total">0</span></p>
-                        <p id="vote-waiting-names" class="waiting-names"></p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 投票结果 -->
-        <div id="vote-result-view" class="view">
-            <div class="container">
-                <div class="glass card vote-result-card">
-                    <h2>投票结果</h2>
-                    <p id="vote-result-status"></p>
-                    <div class="vote-result-lists">
-                        <div class="vote-result-column approve">
-                            <h4>👍 赞成</h4>
-                            <ul id="vote-approve-list"></ul>
-                        </div>
-                        <div class="vote-result-column reject">
-                            <h4>👎 反对</h4>
-                            <ul id="vote-reject-list"></ul>
-                        </div>
-                    </div>
-                    <div class="vote-countdown">
-                        <span id="vote-countdown-num">5</span> 秒后自动继续
-                    </div>
-                    <button id="vote-continue-btn" class="btn btn-secondary" type="button" style="display: none; margin-top: 12px;">
-                        <span>立即继续</span>
+                <!-- 房主开局面板 -->
+                <div id="host-panel" class="lobby-bottom-bar" style="display: none;">
+                    <button id="start-game-btn" class="btn btn-success" type="button" disabled>
+                        <span>开始游戏（满 5 人可开）</span>
                     </button>
                 </div>
-            </div>
-        </div>
 
-        <div id="round-skill-view" class="view">
-            <div class="container">
-                <div class="glass card skill-card">
-                    <div class="skill-heading"><span class="eyebrow">圆桌准备 · 秘密通道</span><h2>回合前秘密行动</h2>
-                        <p>所有在场玩家均会看到此界面，提交或跳过均加密传输，不会暴露谁拥有技能。</p></div>
-                    <div class="skill-clock"><span id="skill-countdown">20 秒</span><span id="skill-progress"></span></div>
-                    <div id="round-skill-content"></div>
-                    <p id="skill-waiting-names" class="waiting-names"></p>
+                <!-- 客人在场提示 -->
+                <div id="guest-panel" class="surface-card" style="display: none; padding: 14px;">
+                    <p class="waiting-text">等待房主开始对局…</p>
+                    <p class="hint" style="text-align: center; margin: 4px 0 0;">可点按上方角色标签提前看技能</p>
                 </div>
             </div>
         </div>
 
-        <!-- 任务界面 -->
-        <div id="mission-view" class="view">
-            <div class="container">
-                <div class="glass card mission-card">
-                    <h2>🎯 执行任务</h2>
-                    <p id="mission-instruction">你正在执行此次任务</p>
-                    <p id="mission-fail-hint" class="hint" style="display: none; margin-top: 10px;"></p>
-                    <div class="mission-buttons">
-                        <button id="mission-success" class="btn btn-success" type="button">
-                            <span>✅ 任务成功</span>
-                        </button>
-                        <button id="mission-fail" class="btn btn-danger" type="button">
-                            <span>❌ 破坏任务</span>
-                        </button>
-                    </div>
-                    <div id="mission-waiting" class="vote-waiting" style="display: none;">
-                        <p>等待任务队员提交任务牌…</p>
-                        <p id="mission-waiting-names" class="waiting-names"></p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 任务结果 -->
-        <div id="mission-result-view" class="view">
-            <div class="container">
-                <div class="glass card mission-result-card">
-                    <h2 id="mission-result-title">任务结果</h2>
-                    <p id="mission-result-status"></p>
-                    <div class="vote-result-lists">
-                        <div class="vote-result-column approve">
-                            <h4>✅ 成功牌</h4>
-                            <p id="mission-success-count" class="mission-result-num">0</p>
+        <!-- 一镜到底的《狼人杀》式单屏圆桌主房间（覆盖全阶段，座位永不切屏消失） -->
+        <div id="game-view" class="view room-stage-view">
+            <div class="room-shell">
+                <!-- 1. 顶部清爽房间导航栏 -->
+                <header class="room-topbar">
+                    <div class="room-topbar-left">
+                        <div class="room-title-row">
+                            <button id="room-code-pill" class="room-title-btn" type="button" title="点击复制房间号">
+                                <span>房间 <strong id="room-bar-code">----</strong></span>
+                                <span id="connection-banner" class="conn-indicator" data-state="connected">
+                                    <span class="conn-dot"></span>
+                                    <span id="connection-message" class="sr-only">已连接</span>
+                                </span>
+                            </button>
+                            <button id="reconnect-btn" class="topbar-pill warn-pill" type="button" hidden>重连</button>
                         </div>
-                        <div class="vote-result-column reject">
-                            <h4>❌ 失败牌</h4>
-                            <p id="mission-fail-count" class="mission-result-num">0</p>
+                        <p id="room-phase-subtitle" class="room-phase-subtitle">第 1 轮 · 准备中</p>
+                    </div>
+                    <nav id="game-reference-tools" class="room-topbar-actions" aria-label="房间工具">
+                        <button type="button" class="topbar-pill" data-reference="roles">规则</button>
+                        <button type="button" class="topbar-pill" data-reference="history">记录</button>
+                        <button type="button" id="player-notes-btn" class="topbar-pill">标记</button>
+                        <button type="button" id="room-menu-btn" class="topbar-pill" aria-label="房间菜单">菜单</button>
+                    </nav>
+                </header>
+
+                <!-- 2. 五轮任务计分卡 + 否决进度 + 事件胶囊 -->
+                <section class="scoreboard-card" aria-label="任务与否决进度">
+                    <div class="quest-row">
+                        <div class="quest-slot"><span class="quest-idx">1</span><div id="mission-1" class="mission"><span>2人</span></div></div>
+                        <div class="quest-slot"><span class="quest-idx">2</span><div id="mission-2" class="mission"><span>3人</span></div></div>
+                        <div class="quest-slot"><span class="quest-idx">3</span><div id="mission-3" class="mission"><span>2人</span></div></div>
+                        <div class="quest-slot"><span class="quest-idx">4</span><div id="mission-4" class="mission"><span>3人</span></div></div>
+                        <div class="quest-slot"><span class="quest-idx">5</span><div id="mission-5" class="mission"><span>3人</span></div></div>
+                    </div>
+                    <div class="scoreboard-divider"></div>
+                    <div class="scoreboard-meta">
+                        <div class="reject-capsule">
+                            <span>连续否决</span>
+                            <strong id="reject-track-label" class="reject-track-label">0/5</strong>
+                            <div class="reject-markers"></div>
                         </div>
+                        <div id="round-context" class="event-capsule-slot"></div>
                     </div>
-                    <div class="vote-countdown">
-                        <span id="mission-countdown-num">5</span> 秒后自动继续
+                    <div id="event-detail-banner" class="event-detail-banner" hidden></div>
+                </section>
+
+                <!-- 3. 狼人杀三栏核心桌面：左翼座位 (1..⌈N/2⌉) | 中央法官舞台 | 右翼座位 (⌈N/2⌉+1..N) -->
+                <main class="werewolf-table">
+                    <div id="seats-left" class="seat-column" aria-label="左侧座位"></div>
+                    <section id="center-stage" class="judge-stage" aria-live="polite"></section>
+                    <div id="seats-right" class="seat-column" aria-label="右侧座位"></div>
+                </main>
+
+                <!-- 悬浮底牌防窥弹层（从底部操作坞左侧弹出） -->
+                <div id="role-info-panel" class="role-popover" hidden>
+                    <div class="role-popover-head">
+                        <span id="role-panel-icon" class="role-popover-icon">?</span>
+                        <div>
+                            <strong id="role-panel-name">身份</strong>
+                            <span id="role-panel-team" class="role-team-pill">阵营</span>
+                        </div>
+                        <button id="role-popover-close" type="button" class="popover-close-btn" aria-label="收起底牌">收起 ▾</button>
                     </div>
-                    <button id="mission-continue-btn" class="btn btn-secondary" type="button" style="display: none; margin-top: 12px;">
-                        <span>立即继续</span>
-                    </button>
+                    <p id="role-panel-desc" class="role-popover-desc"></p>
+                    <div id="role-panel-night" class="role-popover-intel"></div>
                 </div>
-            </div>
-        </div>
 
-        <!-- 放逐会议 -->
-        <div id="tribunal-view" class="view">
-            <div class="container">
-                <div class="glass card tribunal-card">
-                    <h2>⚖️ 放逐会议</h2>
-                    <p id="tribunal-phase">选择一名玩家进行放逐</p>
-                    <div id="tribunal-players" class="tribunal-players"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 刺客界面 -->
-        <div id="assassin-view" class="view">
-            <div class="container">
-                <div class="glass card assassin-card">
-                    <h2>🗡️ 刺客终局行动</h2>
-                    <p id="assassin-instruction"></p>
-                    <div id="assassin-targets" class="assassin-targets"></div>
-                    <div id="assassin-waiting" class="vote-waiting" style="display: none;">
-                        <p>好人已达成胜利条件，等待刺客选择刺杀目标…</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 游戏结果 -->
-        <div id="result-view" class="view">
-            <div class="container">
-                <div class="glass card result-card">
-                    <h2 id="result-title">游戏结束</h2>
-                    <p id="result-description"></p>
-                    <div id="neutral-results" class="neutral-results"></div>
-                    <div id="all-roles" class="all-roles"></div>
-                    <div id="result-actions" class="result-actions">
-                        <button id="open-replay-btn" class="btn btn-secondary" type="button">
-                            <span>📊 查看完整出牌与技能复盘</span>
+                <!-- 4. 底部固定拇指操作坞 -->
+                <footer id="bottom-dock" class="bottom-dock">
+                    <div class="dock-left">
+                        <button id="role-info-toggle" class="dock-role-btn" type="button" aria-expanded="false">
+                            <span>🎭</span>
+                            <span id="dock-role-label">底牌(防窥)</span>
                         </button>
-                        <button id="return-lobby-btn" class="btn btn-primary" type="button" style="display: none;">
-                            <span>返回大厅 / 再来一局</span>
+                        <button id="inquisitor-btn" class="dock-skill-btn" type="button" style="display: none;">
+                            🔍 查验
                         </button>
-                        <p id="result-host-waiting" class="hint" style="display: none; text-align: center; margin-top: 10px;">等待房主返回大厅开启下一局…</p>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 防窥角色信息胶囊（默认收起不漏阵营色与身份名，点击展开） -->
-        <div id="role-info-panel" class="role-info-panel" style="display: none;">
-            <button id="role-info-toggle" class="role-info-header" type="button" aria-expanded="false">
-                <span id="role-panel-masked" class="role-panel-masked">🎭 我的身份（防窥）</span>
-                <span id="role-panel-revealed" class="role-panel-revealed" hidden>
-                    <span id="role-panel-icon">?</span>
-                    <span id="role-panel-name">角色</span>
-                    <small class="role-panel-close-hint">收起 ▾</small>
-                </span>
-            </button>
-            <div id="role-info-body" class="role-info-body">
-                <p id="role-panel-desc"></p>
-                <div id="role-panel-night" class="role-panel-night"></div>
+                    <div id="dock-actions" class="dock-actions"></div>
+                </footer>
             </div>
         </div>
 
         <!-- 个人标记弹窗 -->
-        <dialog id="player-notes-dialog" class="player-notes-dialog" aria-labelledby="player-notes-title">
+        <dialog id="player-notes-dialog" class="light-dialog player-notes-dialog" aria-labelledby="player-notes-title">
             <div class="notes-heading">
-                <h3 id="player-notes-title">📝 我的私密标记</h3>
+                <h3 id="player-notes-title">📝 座位私密标记</h3>
                 <button id="player-notes-close" type="button" aria-label="关闭标记">✕</button>
             </div>
-            <p id="player-notes-hint" class="hint">仅自己可见，自动保存在本机；新对局会清空。</p>
+            <p id="player-notes-hint" class="hint">仅自己本机可见，点击座位下方标签也可快速修改；新对局自动清空。</p>
             <div id="player-notes-list"></div>
             <div class="notes-footer">
-                <button id="player-notes-clear" class="btn btn-secondary" type="button">清空本局标记</button>
+                <button id="player-notes-clear" class="btn btn-secondary" type="button">清空标记</button>
                 <button type="button" class="btn btn-primary" data-close="player-notes-dialog">完成</button>
             </div>
         </dialog>
 
-        <!-- 移动端友好确认弹窗（替代原生 confirm） -->
-        <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title">
+        <!-- 对局内房间菜单弹窗（重开回大厅 / 复制邀请 / 退出房间） -->
+        <dialog id="room-menu-dialog" class="light-dialog confirm-dialog" aria-labelledby="room-menu-title">
+            <div class="notes-heading" style="margin-bottom: 6px;">
+                <h3 id="room-menu-title" style="margin: 0;">房间管理</h3>
+                <button id="room-menu-close" type="button" data-close="room-menu-dialog" aria-label="关闭菜单">✕</button>
+            </div>
+            <p class="hint" style="margin: 0 0 12px;">房间号 <strong id="menu-room-code">----</strong></p>
+            <div class="room-menu-stack">
+                <button id="menu-copy-invite-btn" class="btn btn-secondary btn-compact" type="button">
+                    <span>🔗 复制邀请链接</span>
+                </button>
+                <button id="menu-reset-lobby-btn" class="btn btn-primary btn-compact" type="button" hidden>
+                    <span>🔄 结束本局并返回大厅（保留座位）</span>
+                </button>
+                <button id="menu-leave-room-btn" class="btn btn-danger btn-compact" type="button">
+                    <span>🚪 退出当前房间</span>
+                </button>
+            </div>
+        </dialog>
+
+        <!-- 防误触确认弹窗 -->
+        <dialog id="confirm-dialog" class="light-dialog confirm-dialog" aria-labelledby="confirm-dialog-title">
             <h3 id="confirm-dialog-title">请确认操作</h3>
             <p id="confirm-dialog-message"></p>
             <div class="confirm-dialog-actions">
@@ -399,18 +244,19 @@
 
         <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-        <!-- 审判官弹窗 -->
+        <!-- 审判官查验弹窗 -->
         <div id="inquisitor-modal" class="modal" style="display: none;">
             <div class="modal-content">
                 <h3>🔍 审判官查验</h3>
-                <p>选择一名上一场任务队员，私下查看其提交的真实任务牌</p>
+                <p>选择一名上一轮任务队员，私下查看其提交的真实任务牌</p>
                 <div id="inquisitor-targets" class="inquisitor-targets"></div>
-                <button id="inquisitor-cancel" class="btn btn-secondary" type="button" style="margin-top: 16px;">取消</button>
+                <button id="inquisitor-cancel" class="btn btn-secondary" type="button" style="margin-top: 14px;">取消</button>
             </div>
         </div>
     </div>
 
-    <dialog id="workshop-dialog" class="workshop-dialog" aria-labelledby="workshop-title">
+    <!-- 玩法工坊弹窗 -->
+    <dialog id="workshop-dialog" class="light-dialog workshop-dialog" aria-labelledby="workshop-title">
         <header class="dialog-heading"><div><span class="eyebrow">玩法工坊</span><h2 id="workshop-title">编辑模板</h2></div>
             <button type="button" class="text-button" data-close="workshop-dialog">关闭 ✕</button></header>
         <div class="workshop-name-row"><label for="template-name">模板名称</label><input id="template-name" maxlength="40">
@@ -426,9 +272,10 @@
         </footer>
     </dialog>
 
-    <dialog id="reference-dialog" class="workshop-dialog reference-dialog" aria-labelledby="reference-title">
+    <!-- 规则、角色、情报与复盘统一抽屉弹窗 -->
+    <dialog id="reference-dialog" class="light-dialog workshop-dialog reference-dialog" aria-labelledby="reference-title">
         <header class="dialog-heading">
-            <h2 id="reference-title">说明与图鉴</h2>
+            <h2 id="reference-title">规则与图鉴</h2>
             <button type="button" class="text-button" data-close="reference-dialog">关闭 ✕</button>
         </header>
         <nav id="reference-tabs" class="reference-tabs" aria-label="说明分类"></nav>
@@ -440,17 +287,17 @@
     <input id="template-import" type="file" accept=".json,application/json" hidden>
 
     <!-- Scripts -->
-    <script src="js/mqtt-config.js?v=20261202-2"></script>
-    <script src="js/mqtt-database.js?v=20261202-2"></script>
-    <script src="js/roles.js?v=20261202-2"></script>
-    <script src="js/rules-config.js?v=20261202-2"></script>
-    <script src="js/player-notes.js?v=20261202-2"></script>
-    <script src="js/room-manager.js?v=20261202-2"></script>
-    <script src="js/game.js?v=20261202-2"></script>
-    <script src="js/game-expansion.js?v=20261202-2"></script>
-    <script src="js/ui.js?v=20261202-2"></script>
-    <script src="js/workshop.js?v=20261202-2"></script>
-    <script src="js/app.js?v=20261202-2"></script>
+    <script src="js/mqtt-config.js?v=20261221-6"></script>
+    <script src="js/mqtt-database.js?v=20261221-6"></script>
+    <script src="js/roles.js?v=20261221-6"></script>
+    <script src="js/rules-config.js?v=20261221-6"></script>
+    <script src="js/player-notes.js?v=20261221-6"></script>
+    <script src="js/room-manager.js?v=20261221-6"></script>
+    <script src="js/game.js?v=20261221-6"></script>
+    <script src="js/game-expansion.js?v=20261221-6"></script>
+    <script src="js/ui.js?v=20261221-6"></script>
+    <script src="js/workshop.js?v=20261221-6"></script>
+    <script src="js/app.js?v=20261221-6"></script>
 </body>
 
 </html>

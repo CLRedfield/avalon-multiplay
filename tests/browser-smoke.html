@@ -1,20 +1,109 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Avalon 本地界面验收</title>
-<style>body{margin:0;font:14px system-ui;background:#edf2f8;color:#24334d}header{padding:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}button,select{padding:8px;border:1px solid #bac9dd;border-radius:5px;background:white}iframe{width:100%;height:calc(100vh - 112px);border:0}p{margin:0;padding:6px 10px;font-size:12px}</style>
-<header><strong>界面验收</strong><label>身份<select id="fixture-role"><option value="spy">密探</option><option value="witness">见证者</option><option value="oathkeeper">守誓者</option><option value="gambler">赌徒</option><option value="bountyhunter">赏金客</option></select></label>
-<button data-count="5" data-scene="lobby">5 人大厅</button><button data-count="5" data-scene="skill">5 人技能</button><button data-count="7" data-scene="skill">7 人技能</button><button data-count="10" data-scene="skill">10 人技能</button><button data-count="10" data-scene="ended">10 人复盘</button></header>
-<p>仅使用内存中的模拟玩家，不连接 MQTT，不读取或改动浏览器原有存储。实际规则与加密联机由自动化测试覆盖。</p>
-<iframe id="game-preview" title="游戏验收预览"></iframe>
+<title>Avalon 本地自由试玩与界面验收</title>
+<style>
+body{margin:0;font:13px system-ui,-apple-system,sans-serif;background:#F4F7FB;color:#1E293B}
+header{padding:7px 10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;background:#FFFFFF;border-bottom:1px solid #E2E8F0}
+.bar-group{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+.bar-sep{width:1px;height:18px;background:#E2E8F0;margin:0 2px}
+button,select{height:30px;padding:0 10px;border:1px solid #CBD5E1;border-radius:999px;background:#F8FAFC;color:#1E293B;font-size:12px;font-weight:700;cursor:pointer}
+button:hover{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
+button.primary-pill{background:#2563EB;border-color:#1D4ED8;color:#FFFFFF}
+button.primary-pill:hover{background:#1D4ED8;color:#FFFFFF}
+label.inline-ctrl{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#334155;cursor:pointer}
+iframe{width:100%;height:calc(100vh - 50px);border:0;display:block}
+</style>
+<header>
+    <div class="bar-group">
+        <strong>🎮 自由试玩</strong>
+        <label class="inline-ctrl">人数
+            <select id="play-count">
+                <option value="5">5 人</option>
+                <option value="6" selected>6 人</option>
+                <option value="7">7 人</option>
+                <option value="8">8 人</option>
+                <option value="9">9 人</option>
+                <option value="10">10 人</option>
+            </select>
+        </label>
+        <button type="button" id="start-classic-play" class="primary-pill">新开经典局(无中立)</button>
+        <button type="button" id="open-classic-lobby">进候场大厅</button>
+        <label class="inline-ctrl">当前手机视角
+            <select id="active-seat"><option value="p0">1号 亚瑟王</option></select>
+        </label>
+        <label class="inline-ctrl" title="勾选后其余座位会自动准备、组队、投票、出牌与刺杀；取消勾选可手动切视角操控所有人">
+            <input type="checkbox" id="auto-bots" checked> 🤖 其余玩家自动陪玩
+        </label>
+    </div>
+    <span class="bar-sep"></span>
+    <div class="bar-group">
+        <span style="color:#64748B;font-weight:700;">快速跳场景：</span>
+        <button type="button" data-count="8" data-scene="vote">8人表决</button>
+        <button type="button" data-count="8" data-scene="voteResult">8人亮票</button>
+        <button type="button" data-count="6" data-scene="board">6人选人</button>
+        <button type="button" data-count="7" data-scene="skill">7人技能</button>
+        <button type="button" data-count="10" data-scene="ended">10人复盘</button>
+        <input type="hidden" id="fixture-role" value="spy">
+    </div>
+</header>
+<iframe id="game-preview" title="游戏试玩与验收预览"></iframe>
 <script>
 (async () => {
+    const params = new URLSearchParams(location.search);
+    const isBare = params.get('bare') === '1';
+    const autoBotsInput = document.getElementById('auto-bots');
+    if (isBare) {
+        autoBotsInput.checked = false;
+        document.body.style.overflow = 'hidden';
+        document.querySelector('header').style.display = 'none';
+        document.querySelector('iframe').style.height = '100vh';
+    }
     let html = await (await fetch('../index.html')).text();
     html = html.replace('<head>', '<head><base href="/">')
         .replace(/<script src="https:\/\/unpkg[^>]+><\/script>/, '')
         .replace(/<script src="js\/mqtt-database[^>]+><\/script>/, '<script src="tests/ui-fixture.js"><' + '/script>');
-    document.querySelector('iframe').srcdoc = html;
-    document.querySelectorAll('[data-scene]').forEach((button) => button.onclick = () => {
-        document.querySelector('iframe').contentWindow.postMessage({ type: 'avalon-ui-fixture', count: Number(button.dataset.count), scene: button.dataset.scene, role: document.querySelector('select').value }, location.origin);
+    const iframe = document.querySelector('iframe');
+    iframe.srcdoc = html;
+
+    const post = (payload) => iframe.contentWindow.postMessage(payload, location.origin);
+    const sendScene = (count, scene, role = 'spy', autoBots = autoBotsInput.checked) => {
+        post({ type: 'avalon-ui-fixture', count: Number(count), scene, role, autoBots });
+    };
+
+    document.getElementById('start-classic-play').onclick = () => {
+        const count = Number(document.getElementById('play-count').value);
+        sendScene(count, 'classicPlay', 'merlin', autoBotsInput.checked);
+    };
+    document.getElementById('open-classic-lobby').onclick = () => {
+        const count = Number(document.getElementById('play-count').value);
+        sendScene(count, 'lobby', 'merlin', autoBotsInput.checked);
+    };
+    document.getElementById('active-seat').onchange = (event) => {
+        post({ type: 'avalon-switch-seat', playerId: event.target.value });
+    };
+    autoBotsInput.onchange = () => {
+        post({ type: 'avalon-toggle-bots', autoBots: autoBotsInput.checked });
+    };
+    document.querySelectorAll('[data-scene]').forEach((button) => {
+        button.onclick = () => sendScene(button.dataset.count, button.dataset.scene, document.getElementById('fixture-role').value, autoBotsInput.checked);
+    });
+
+    window.addEventListener('message', (event) => {
+        if (event.source !== iframe.contentWindow || event.data?.type !== 'avalon-ui-state') return;
+        const select = document.getElementById('active-seat');
+        const { seats = [], activePlayerId } = event.data;
+        select.innerHTML = seats.map((s) => `<option value="${s.id}" ${s.id === activePlayerId ? 'selected' : ''}>${s.label}</option>`).join('');
+    });
+
+    iframe.addEventListener('load', () => {
+        setTimeout(() => {
+            if (params.get('scene')) {
+                sendScene(params.get('count') || 8, params.get('scene'), params.get('role') || 'spy', isBare ? false : autoBotsInput.checked);
+            } else if (!isBare) {
+                const count = Number(document.getElementById('play-count').value) || 6;
+                sendScene(count, 'classicPlay', 'merlin', true);
+            }
+        }, 120);
     });
 })();
 </script></html>

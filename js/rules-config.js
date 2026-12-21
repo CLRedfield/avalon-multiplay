@@ -25,8 +25,16 @@ const GameConfig = {
             eventPool: [], eventRounds: [true, true, true, true, true]
         };
     },
-    preset(id = 'legacy') {
-        const names = { legacy: '现有玩法', light: '轻量推理', mist: '迷雾身份', council: '圆桌议会', neutral: '中立博弈', chaos: '混沌盛宴' };
+    preset(id = 'classic') {
+        const names = {
+            classic: '经典阿瓦隆（纯阵营 · 无中立）',
+            light: '轻量推理（纯阵营 · 新手）',
+            mist: '迷雾身份（纯阵营 · 查验）',
+            council: '圆桌议会（纯阵营 · 放逐+策略）',
+            legacy: '进阶混战（审判官+放逐+中立）',
+            neutral: '中立博弈（含中立夺胜）',
+            chaos: '混沌盛宴（全角色+随机事件）'
+        };
         if (!Object.hasOwn(names, id)) throw new Error('未知预设');
         const template = { version: this.version, id, name: names[id], variants: {} };
         const fill = (config, ids, count, filler) => {
@@ -37,7 +45,28 @@ const GameConfig = {
         };
         for (let n = 5; n <= 10; n++) {
             const config = this.base(n);
-            if (id === 'legacy') {
+            if (id === 'classic') {
+                const classicRecipes = {
+                    5: [['merlin', 'percival', 'loyal'], ['morgana', 'assassin']],
+                    6: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin']],
+                    7: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin', 'oberon']],
+                    8: [['merlin', 'percival', 'loyal', 'loyal', 'loyal'], ['morgana', 'assassin', 'minion']],
+                    9: [['merlin', 'percival', 'loyal', 'loyal', 'loyal', 'loyal'], ['morgana', 'assassin', 'hermit']],
+                    10: [['merlin', 'percival', 'loyal', 'loyal', 'loyal', 'loyal'], ['morgana', 'assassin', 'hermit', 'oberon']]
+                };
+                const [goodIds, evilIds] = classicRecipes[n];
+                for (const roleId of [...goodIds, ...evilIds]) {
+                    config.roleCounts[roleId] = (config.roleCounts[roleId] || 0) + 1;
+                }
+                config.neutralSlots = 0;
+                config.neutralPool = [];
+                config.exileEnabled = false;
+                config.maxExiles = null;
+                config.assassinationEnabled = true;
+                config.missionFails[3] = n >= 7 ? 2 : 1;
+                config.eventPool = [];
+                config.eventRounds = [false, false, false, false, false];
+            } else if (id === 'legacy') {
                 const legacyRecipes = {
                     5: [['merlin', 'percival', 'loyal'], ['morgana', 'assassin'], 0, false, null, 1],
                     6: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin'], 0, true, 1, 1],
@@ -106,7 +135,7 @@ const GameConfig = {
         }
         return template;
     },
-    presets() { return ['legacy', 'light', 'mist', 'council', 'neutral', 'chaos'].map((id) => this.preset(id)); },
+    presets() { return ['classic', 'light', 'mist', 'council', 'legacy', 'neutral', 'chaos'].map((id) => this.preset(id)); },
     validate(config, n = config?.playerCount) {
         const errors = [];
         if (!config || typeof config !== 'object' || !Number.isInteger(n) || n < 5 || n > 10) return ['人数必须为 5—10 人'];
@@ -170,7 +199,8 @@ const GameConfig = {
     },
     stringify(template) { return JSON.stringify(this.normalizeTemplate(template), null, 2); },
     resolve(settings, n) {
-        const template = settings?.template ? this.normalizeTemplate(settings.template) : this.preset('legacy');
+        const fallbackPreset = Array.isArray(settings?.neutralPool) ? 'legacy' : 'classic';
+        const template = settings?.template ? this.normalizeTemplate(settings.template) : this.preset(fallbackPreset);
         const config = this.clone(template.variants[n]);
         // Compatibility for pre-workshop fixtures and settings, never for a frozen running game.
         if (!settings?.template && Array.isArray(settings?.neutralPool) && n >= 7) {
