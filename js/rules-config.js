@@ -18,22 +18,43 @@ const GameConfig = {
     eventIds(pool) { return Object.keys(ROUND_EVENTS).filter((id) => !pool || ROUND_EVENTS[id].pool === pool); },
     base(playerCount) {
         return {
-            playerCount, roleCounts: {}, neutralSlots: 0, neutralPool: [],
+            playerCount, roleCounts: {},
+            goodSlots: 0, goodPool: [],
+            evilSlots: 0, evilPool: [],
+            neutralSlots: 0, neutralPool: [],
             missionSizes: [...MISSION_SIZES[playerCount]],
             missionFails: [1, 1, 1, playerCount >= 7 ? 2 : 1, 1],
             exileEnabled: true, maxExiles: null, rejectionLimit: 5, assassinationEnabled: true,
             eventPool: [], eventRounds: [true, true, true, true, true]
         };
     },
-    preset(id = 'classic') {
+    possibleRoleIds(config) {
+        if (!config || typeof config !== 'object') return [];
+        return [...new Set([
+            ...Object.keys(config.roleCounts || {}).filter((id) => (config.roleCounts[id] || 0) > 0),
+            ...((config.goodSlots > 0 && Array.isArray(config.goodPool)) ? config.goodPool : []),
+            ...((config.evilSlots > 0 && Array.isArray(config.evilPool)) ? config.evilPool : []),
+            ...((config.neutralSlots > 0 && Array.isArray(config.neutralPool)) ? config.neutralPool : [])
+        ])];
+    },
+    factionTargets(n, withNeutral = false) {
+        const table = withNeutral
+            ? [[2, 2], [3, 2], [4, 2], [5, 2], [5, 3], [6, 3]]
+            : [[3, 2], [4, 2], [4, 3], [5, 3], [6, 3], [6, 4]];
+        const [good, evil] = table[n - 5] || [3, 2];
+        return { good, evil, neutral: withNeutral ? 1 : 0 };
+    },
+    preset(id = 'randomGods') {
         const names = {
-            classic: '经典阿瓦隆（纯阵营 · 无中立）',
-            light: '轻量推理（纯阵营 · 新手）',
-            mist: '迷雾身份（纯阵营 · 查验）',
-            council: '圆桌议会（纯阵营 · 放逐+策略）',
-            legacy: '进阶混战（审判官+放逐+中立）',
-            neutral: '中立博弈（含中立夺胜）',
-            chaos: '混沌盛宴（全角色+随机事件）'
+            randomGods: '随机神职',
+            classic: '经典纯享',
+            party: '娱乐混战',
+            light: '轻量推理',
+            mist: '迷雾身份',
+            council: '圆桌议会',
+            legacy: '进阶混战',
+            neutral: '中立博弈',
+            chaos: '混沌盛宴'
         };
         if (!Object.hasOwn(names, id)) throw new Error('未知预设');
         const template = { version: this.version, id, name: names[id], variants: {} };
@@ -45,7 +66,61 @@ const GameConfig = {
         };
         for (let n = 5; n <= 10; n++) {
             const config = this.base(n);
-            if (id === 'classic') {
+            config.exileEnabled = true;
+            config.eventRounds = [true, true, true, true, true];
+            if (id === 'randomGods') {
+                const { good, evil } = this.factionTargets(n, false);
+                const goodRandomSlots = n <= 6 ? 1 : n <= 9 ? 2 : 3;
+                const evilRandomSlots = n <= 7 ? 1 : 2;
+                config.roleCounts.merlin = 1;
+                config.roleCounts.assassin = 1;
+                config.goodPool = ['percival', 'inquisitor', 'witness', 'spy'];
+                config.goodSlots = goodRandomSlots;
+                config.roleCounts.loyal = good - 1 - goodRandomSlots;
+                config.evilPool = n <= 6
+                    ? ['morgana', 'hermit', 'illusionist']
+                    : ['morgana', 'hermit', 'oberon', 'illusionist'];
+                config.evilSlots = evilRandomSlots;
+                if (evil - 1 - evilRandomSlots > 0) {
+                    config.roleCounts.minion = evil - 1 - evilRandomSlots;
+                }
+                config.neutralSlots = 0;
+                config.neutralPool = [];
+                config.exileEnabled = false;
+                config.maxExiles = null;
+                config.assassinationEnabled = true;
+                config.missionFails[3] = evil >= 3 ? 2 : 1;
+                config.eventPool = [];
+                config.eventRounds = [false, false, false, false, false];
+            } else if (id === 'party') {
+                const { good, evil } = this.factionTargets(n, true);
+                const goodRandomSlots = n === 5 ? 1 : n <= 8 ? 2 : 3;
+                const evilRandomSlots = n <= 8 ? 1 : 2;
+                config.roleCounts.merlin = 1;
+                config.roleCounts.assassin = 1;
+                config.goodPool = ['percival', 'inquisitor', 'witness', 'spy', 'oathkeeper'];
+                config.goodSlots = Math.min(goodRandomSlots, good - 1);
+                if (good - 1 - config.goodSlots > 0) {
+                    config.roleCounts.loyal = good - 1 - config.goodSlots;
+                }
+                config.evilPool = n <= 6
+                    ? ['morgana', 'hermit', 'illusionist', 'blackguard']
+                    : ['morgana', 'hermit', 'oberon', 'illusionist', 'blackguard'];
+                config.evilSlots = Math.min(evilRandomSlots, evil - 1);
+                if (evil - 1 - config.evilSlots > 0) {
+                    config.roleCounts.minion = evil - 1 - config.evilSlots;
+                }
+                config.neutralSlots = 1;
+                config.neutralPool = n === 5
+                    ? ['scapegoat', 'gambler', 'bountyhunter']
+                    : ['scapegoat', 'gambler', 'bountyhunter', 'armsdealer', 'cultist'];
+                config.exileEnabled = true;
+                config.maxExiles = n === 5 ? 1 : 2;
+                config.assassinationEnabled = true;
+                config.missionFails[3] = evil >= 3 ? 2 : 1;
+                config.eventPool = this.eventIds('strategy');
+                config.eventRounds = [false, true, true, true, false];
+            } else if (id === 'classic') {
                 const classicRecipes = {
                     5: [['merlin', 'percival', 'loyal'], ['morgana', 'assassin']],
                     6: [['merlin', 'percival', 'loyal', 'loyal'], ['morgana', 'assassin']],
@@ -135,7 +210,7 @@ const GameConfig = {
         }
         return template;
     },
-    presets() { return ['classic', 'light', 'mist', 'council', 'legacy', 'neutral', 'chaos'].map((id) => this.preset(id)); },
+    presets() { return ['randomGods', 'classic', 'party'].map((id) => this.preset(id)); },
     validate(config, n = config?.playerCount) {
         const errors = [];
         if (!config || typeof config !== 'object' || !Number.isInteger(n) || n < 5 || n > 10) return ['人数必须为 5—10 人'];
@@ -151,6 +226,30 @@ const GameConfig = {
             if (role.team === 'good') good += count;
             if (role.team === 'evil') evil += count;
         }
+        const goodSlots = config.goodSlots ?? 0;
+        const goodPool = config.goodPool ?? [];
+        if (!Number.isInteger(goodSlots) || goodSlots < 0 || goodSlots > 8) errors.push('好人随机神职席位无效');
+        else { total += goodSlots; good += goodSlots; }
+        if (!Array.isArray(goodPool) || goodPool.length > 8 || new Set(goodPool).size !== goodPool.length
+            || goodPool.some((id) => id === 'loyal' || this.role(id)?.team !== 'good')) {
+            errors.push('好人随机神职池无效');
+        } else {
+            if (goodPool.some((id) => counts[id] > 0)) errors.push('必出好人角色不能同时出现在随机池中');
+            if (goodSlots > goodPool.length) errors.push('好人候选神职少于随机席位');
+        }
+
+        const evilSlots = config.evilSlots ?? 0;
+        const evilPool = config.evilPool ?? [];
+        if (!Number.isInteger(evilSlots) || evilSlots < 0 || evilSlots > 8) errors.push('坏人随机神职席位无效');
+        else { total += evilSlots; evil += evilSlots; }
+        if (!Array.isArray(evilPool) || evilPool.length > 8 || new Set(evilPool).size !== evilPool.length
+            || evilPool.some((id) => id === 'minion' || this.role(id)?.team !== 'evil')) {
+            errors.push('坏人随机神职池无效');
+        } else {
+            if (evilPool.some((id) => counts[id] > 0)) errors.push('必出坏人角色不能同时出现在随机池中');
+            if (evilSlots > evilPool.length) errors.push('坏人候选神职少于随机席位');
+        }
+
         if (!Number.isInteger(config.neutralSlots) || config.neutralSlots < 0 || config.neutralSlots > 5) errors.push('中立随机席位无效');
         else total += config.neutralSlots;
         if (total !== n) errors.push(`角色总数为 ${total}，需要 ${n} 人`);
@@ -163,10 +262,10 @@ const GameConfig = {
             if (config.neutralSlots > pool.length) errors.push('中立候选数量少于随机席位');
         }
         for (const key of ['exileEnabled', 'assassinationEnabled']) if (typeof config[key] !== 'boolean') errors.push('规则开关无效');
-        if (config.assassinationEnabled && (counts.merlin !== 1 || counts.assassin !== 1)) errors.push('开启刺杀必须包含梅林和刺客');
+        if (config.assassinationEnabled && (counts.merlin !== 1 || counts.assassin !== 1)) errors.push('开启刺杀必须将梅林和刺客设为必出');
         if (config.maxExiles !== null && (!Number.isInteger(config.maxExiles) || config.maxExiles < 0 || config.maxExiles > 10)) errors.push('放逐上限应为 0—10 或不限');
         if (!Number.isInteger(config.rejectionLimit) || config.rejectionLimit < 1 || config.rejectionLimit > 10) errors.push('连续否决上限应为 1—10');
-        const possible = [...Object.keys(counts).filter((id) => counts[id] > 0), ...(config.neutralSlots > 0 && Array.isArray(pool) ? pool : [])];
+        const possible = this.possibleRoleIds(config);
         for (const id of ['scapegoat', 'cultist', 'bountyhunter']) {
             if (!possible.includes(id)) continue;
             const needed = id === 'cultist' ? 2 : 1;
@@ -183,7 +282,12 @@ const GameConfig = {
         if (typeof value.name !== 'string' || !value.name.trim() || value.name.length > 40) throw new Error('模板名称需要 1—40 个字符');
         const template = { version: this.version, id: typeof value.id === 'string' ? value.id.slice(0, 80) : 'custom', name: value.name.trim(), variants: {} };
         for (let n = 5; n <= 10; n++) {
-            const config = value.variants?.[n];
+            const raw = value.variants?.[n];
+            const config = raw && typeof raw === 'object' ? {
+                goodSlots: 0, goodPool: [],
+                evilSlots: 0, evilPool: [],
+                ...raw
+            } : raw;
             const errors = this.validate(config, n);
             if (errors.length) throw new Error(`${n} 人配置：${errors.join('；')}`);
             // Pick supported fields explicitly; imported metadata never becomes authority state.
@@ -199,7 +303,7 @@ const GameConfig = {
     },
     stringify(template) { return JSON.stringify(this.normalizeTemplate(template), null, 2); },
     resolve(settings, n) {
-        const fallbackPreset = Array.isArray(settings?.neutralPool) ? 'legacy' : 'classic';
+        const fallbackPreset = Array.isArray(settings?.neutralPool) ? 'legacy' : 'randomGods';
         const template = settings?.template ? this.normalizeTemplate(settings.template) : this.preset(fallbackPreset);
         const config = this.clone(template.variants[n]);
         // Compatibility for pre-workshop fixtures and settings, never for a frozen running game.
@@ -219,7 +323,9 @@ const GameConfig = {
         const errors = this.validate(config, playerIds.length);
         if (errors.length) throw new Error(errors.join('；'));
         const roles = Object.entries(config.roleCounts).flatMap(([id, count]) => Array(count).fill(id));
-        roles.push(...shuffleList(config.neutralPool).slice(0, config.neutralSlots));
+        roles.push(...shuffleList(config.goodPool || []).slice(0, config.goodSlots || 0));
+        roles.push(...shuffleList(config.evilPool || []).slice(0, config.evilSlots || 0));
+        roles.push(...shuffleList(config.neutralPool || []).slice(0, config.neutralSlots || 0));
         const shuffled = shuffleList(roles);
         return Object.fromEntries(playerIds.map((id, index) => [id, this.role(shuffled[index])]));
     },

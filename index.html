@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Avalon - 多人在线投票推理游戏">
     <title>Avalon - 阿瓦隆</title>
-    <link rel="stylesheet" href="css/styles.css?v=20261221-6">
-    <link rel="stylesheet" href="css/workshop.css?v=20261221-6">
+    <link rel="stylesheet" href="css/styles.css?v=20261221-7">
+    <link rel="stylesheet" href="css/workshop.css?v=20261221-7">
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <!-- MQTT.js browser bundle -->
     <script src="https://unpkg.com/mqtt@5.15.2/dist/mqtt.min.js"></script>
@@ -25,10 +25,10 @@
                         <img src="assets/avatars/seat-4.png" alt="">
                     </div>
                     <h1>阿瓦隆 <span>AVALON</span></h1>
-                    <p class="subtitle">5—10 人手机语音推理桌游</p>
+                    <p class="subtitle">5—10 人语音推理 · 随机神职盲抽</p>
                     <div class="home-guide-links">
-                        <button type="button" class="pill-link-btn" data-reference="guide">📖 30 秒新手规则</button>
-                        <button type="button" class="pill-link-btn" data-reference="roles">🎭 角色与事件图鉴</button>
+                        <button type="button" class="pill-link-btn" data-reference="guide">📖 30 秒规则</button>
+                        <button type="button" class="pill-link-btn" data-reference="roles">🎭 角色图鉴</button>
                     </div>
                 </div>
 
@@ -67,37 +67,31 @@
             </div>
         </div>
 
-        <!-- 房间候场大厅 -->
+        <!-- 房间候场大厅（极简头栏 + 座位 + 鹅鸭杀式角色点选面板） -->
         <div id="lobby-view" class="view">
             <div class="container lobby-container">
-                <div class="surface-card lobby-invite-card">
-                    <div class="lobby-room-top">
-                        <div>
-                            <span class="eyebrow">等待玩家入座</span>
-                            <div class="room-code-line">
-                                <span class="room-word">房间</span>
-                                <span id="display-room-code">----</span>
-                                <button id="copy-code-btn" class="icon-chip-btn" type="button" title="复制纯房间号">复制号</button>
-                            </div>
-                        </div>
+                <div class="surface-card lobby-header-card">
+                    <button id="copy-code-btn" class="lobby-code-btn" type="button" title="点击复制房间号">
+                        <span class="room-word">房间</span>
+                        <strong id="display-room-code">----</strong>
+                        <span class="copy-tag">复制</span>
+                    </button>
+                    <div class="lobby-header-actions">
+                        <button id="share-invite-btn" class="pill-cta-btn" type="button">🔗 邀请好友</button>
                         <button id="leave-room-btn" class="icon-chip-btn danger-chip" type="button">退出</button>
                     </div>
-                    <button id="share-invite-btn" class="btn btn-primary btn-compact" type="button" style="margin-top: 10px;">
-                        <span>🔗 复制邀请链接发给好友</span>
-                    </button>
-                    <p class="hint" style="text-align: center; margin: 6px 0 0;">好友点开链接自动对齐节点并填好房间号</p>
                 </div>
 
-                <div class="surface-card">
-                    <div class="section-heading" style="margin-bottom: 10px;">
-                        <h3>麦序座位 <span id="player-count">(0/10)</span></h3>
-                        <span class="hint" style="margin: 0;">按座位号顺时针轮换队长</span>
+                <div class="surface-card lobby-seats-card">
+                    <div class="section-heading" style="margin-bottom: 8px;">
+                        <h3>入座玩家 <span id="player-count">(0/10)</span></h3>
+                        <span class="hint" style="margin: 0;">按座号顺时针轮换队长</span>
                     </div>
                     <ul id="player-list" class="lobby-seat-grid"></ul>
                 </div>
 
-                <!-- 玩法与角色配方 -->
-                <section id="workshop-lobby" class="surface-card workshop-lobby" aria-label="本局玩法"></section>
+                <!-- 鹅鸭杀式模式切换与角色盲抽面板 -->
+                <section id="workshop-lobby" class="surface-card workshop-lobby" aria-label="模式与角色卡池"></section>
 
                 <!-- 房主开局面板 -->
                 <div id="host-panel" class="lobby-bottom-bar" style="display: none;">
@@ -107,9 +101,8 @@
                 </div>
 
                 <!-- 客人在场提示 -->
-                <div id="guest-panel" class="surface-card" style="display: none; padding: 14px;">
-                    <p class="waiting-text">等待房主开始对局…</p>
-                    <p class="hint" style="text-align: center; margin: 4px 0 0;">可点按上方角色标签提前看技能</p>
+                <div id="guest-panel" class="lobby-bottom-bar guest-bar" style="display: none;">
+                    <div class="guest-bar-inner">等待房主选角开局 · 点按上方角色卡可查看技能</div>
                 </div>
             </div>
         </div>
@@ -133,7 +126,7 @@
                         <p id="room-phase-subtitle" class="room-phase-subtitle">第 1 轮 · 准备中</p>
                     </div>
                     <nav id="game-reference-tools" class="room-topbar-actions" aria-label="房间工具">
-                        <button type="button" class="topbar-pill" data-reference="roles">规则</button>
+                        <button type="button" class="topbar-pill" data-reference="roles">卡池</button>
                         <button type="button" class="topbar-pill" data-reference="history">记录</button>
                         <button type="button" id="player-notes-btn" class="topbar-pill">标记</button>
                         <button type="button" id="room-menu-btn" class="topbar-pill" aria-label="房间菜单">菜单</button>
@@ -255,20 +248,20 @@
         </div>
     </div>
 
-    <!-- 玩法工坊弹窗 -->
+    <!-- 高级参数工坊弹窗 -->
     <dialog id="workshop-dialog" class="light-dialog workshop-dialog" aria-labelledby="workshop-title">
-        <header class="dialog-heading"><div><span class="eyebrow">玩法工坊</span><h2 id="workshop-title">编辑模板</h2></div>
+        <header class="dialog-heading"><div><span class="eyebrow">高级设置</span><h2 id="workshop-title">任务与模板管理</h2></div>
             <button type="button" class="text-button" data-close="workshop-dialog">关闭 ✕</button></header>
         <div class="workshop-name-row"><label for="template-name">模板名称</label><input id="template-name" maxlength="40">
-            <button type="button" id="template-copy" class="text-button">复制模板</button></div>
+            <button type="button" id="template-copy" class="text-button">另存副本</button></div>
         <nav id="workshop-counts" class="count-tabs" aria-label="配置人数"></nav>
-        <p class="hint">每个人数单独保存配方；大厅人数变化时自动使用对应配置。</p>
         <div id="workshop-fields"></div>
         <div id="workshop-errors" class="workshop-errors" role="status" aria-live="polite"></div>
-        <footer class="workshop-actions">
-            <button type="button" id="template-export" class="btn btn-secondary">导出 JSON</button>
-            <button type="button" id="template-save" class="btn btn-secondary">保存到本机</button>
-            <button type="button" id="template-apply" class="btn btn-primary">应用到房间</button>
+        <footer class="workshop-actions workshop-actions-4">
+            <button type="button" id="template-import-btn" class="btn btn-secondary">导入</button>
+            <button type="button" id="template-export" class="btn btn-secondary">导出</button>
+            <button type="button" id="template-save" class="btn btn-secondary">存本机</button>
+            <button type="button" id="template-apply" class="btn btn-primary">应用</button>
         </footer>
     </dialog>
 
@@ -287,17 +280,17 @@
     <input id="template-import" type="file" accept=".json,application/json" hidden>
 
     <!-- Scripts -->
-    <script src="js/mqtt-config.js?v=20261221-6"></script>
-    <script src="js/mqtt-database.js?v=20261221-6"></script>
-    <script src="js/roles.js?v=20261221-6"></script>
-    <script src="js/rules-config.js?v=20261221-6"></script>
-    <script src="js/player-notes.js?v=20261221-6"></script>
-    <script src="js/room-manager.js?v=20261221-6"></script>
-    <script src="js/game.js?v=20261221-6"></script>
-    <script src="js/game-expansion.js?v=20261221-6"></script>
-    <script src="js/ui.js?v=20261221-6"></script>
-    <script src="js/workshop.js?v=20261221-6"></script>
-    <script src="js/app.js?v=20261221-6"></script>
+    <script src="js/mqtt-config.js?v=20261221-7"></script>
+    <script src="js/mqtt-database.js?v=20261221-7"></script>
+    <script src="js/roles.js?v=20261221-7"></script>
+    <script src="js/rules-config.js?v=20261221-7"></script>
+    <script src="js/player-notes.js?v=20261221-7"></script>
+    <script src="js/room-manager.js?v=20261221-7"></script>
+    <script src="js/game.js?v=20261221-7"></script>
+    <script src="js/game-expansion.js?v=20261221-7"></script>
+    <script src="js/ui.js?v=20261221-7"></script>
+    <script src="js/workshop.js?v=20261221-7"></script>
+    <script src="js/app.js?v=20261221-7"></script>
 </body>
 
 </html>

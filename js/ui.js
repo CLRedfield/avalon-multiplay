@@ -69,23 +69,9 @@ const UI = {
         return mount;
     },
 
-    renderRuleSummary(mountId) {
-        const container = document.getElementById(mountId);
-        if (!container) return;
-        container.innerHTML = mountId === 'home-rules'
-            ? `<div class="rules-card">
-                <ul class="rules-list">
-                    <li><strong>双列麦序桌面</strong>：1—10 号座位全程常驻不切屏，谁上车、谁是队长、谁投赞成/反对在头像上一眼看清。</li>
-                    <li><strong>一键拉人进房</strong>：房主复制邀请链接发到微信群，好友点开自动匹配服务器并填好房间号。</li>
-                    <li><strong>线下防窥保护</strong>：底牌默认折叠隐藏在左下角，按需点击展开查看，不怕邻座瞄屏穿帮。</li>
-                </ul>
-            </div>` : '';
-    },
+    renderRuleSummary() {},
 
-    renderRuleSummaries() {
-        const homeMount = this.ensureRuleMount('#home-view .container', 'home-rules');
-        if (homeMount) this.renderRuleSummary(homeMount.id);
-    },
+    renderRuleSummaries() {},
 
     showView(viewId) {
         const targetId = ['home', 'lobby', 'game'].includes(viewId) ? viewId : 'game';

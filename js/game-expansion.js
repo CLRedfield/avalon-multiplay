@@ -100,7 +100,9 @@ Object.assign(GameManager, {
     },
     needsSkillWindow(game) {
         const rules = this.rules(game);
-        const possible = [...Object.keys(rules.roleCounts).filter((id) => rules.roleCounts[id] > 0), ...(rules.neutralSlots ? rules.neutralPool : [])];
+        const possible = GameConfig.possibleRoleIds
+            ? GameConfig.possibleRoleIds(rules)
+            : [...Object.keys(rules.roleCounts).filter((id) => rules.roleCounts[id] > 0), ...(rules.neutralSlots ? rules.neutralPool : [])];
         return possible.some((id) => id === 'spy'
             || (id === 'witness' && game.currentMission >= 1)
             || (['oathkeeper', 'blackguard'].includes(id) && this.canExile(game))

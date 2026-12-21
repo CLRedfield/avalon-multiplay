@@ -2,18 +2,24 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { engine, clone } = require('./helpers/game-fixture');
 
-for (const preset of ['classic', 'legacy', 'light', 'mist', 'council', 'neutral', 'chaos']) {
+for (const preset of ['randomGods', 'classic', 'party', 'legacy', 'light', 'mist', 'council', 'neutral', 'chaos']) {
     for (let count = 5; count <= 10; count++) {
         test(`${preset}: ${count} players can compile, assign and finish a full game`, async () => {
             const f = engine({ preset, count });
             assert.equal(f.config.validate(f.game.rules).length, 0);
             assert.equal(Object.keys(f.secrets.roles).length, count);
-            if (preset === 'classic') {
+            if (preset === 'classic' || preset === 'randomGods') {
                 assert.equal(f.game.rules.neutralSlots, 0);
                 assert.equal(f.game.rules.neutralPool.length, 0);
                 assert.equal(f.game.rules.exileEnabled, false);
                 assert.equal(f.game.rules.eventPool.length, 0);
                 assert.ok(Object.values(f.secrets.roles).every((r) => f.config.role(r).team !== 'neutral'));
+            }
+            if (preset === 'randomGods') {
+                assert.ok(f.game.rules.goodSlots >= 1);
+                assert.ok(f.game.rules.evilSlots >= 1);
+                assert.equal(f.secrets.roles[Object.keys(f.secrets.roles).find((k) => f.secrets.roles[k] === 'merlin')], 'merlin');
+                assert.equal(f.secrets.roles[Object.keys(f.secrets.roles).find((k) => f.secrets.roles[k] === 'assassin')], 'assassin');
             }
             assert.equal(new Set(Object.values(f.secrets.roles).filter((role) => !['loyal', 'minion'].includes(role))).size,
                 Object.values(f.secrets.roles).filter((role) => !['loyal', 'minion'].includes(role)).length);
@@ -34,6 +40,34 @@ for (const preset of ['classic', 'legacy', 'light', 'mist', 'council', 'neutral'
         });
     }
 }
+
+test('goose-goose-duck style random good and evil god pools draw varied distinct roles and validate strictly', () => {
+    const f = engine({ preset: 'randomGods', count: 8 });
+    assert.deepEqual(clone(f.config.presets().map((p) => p.id)), ['randomGods', 'classic', 'party']);
+    const cfg = f.config.preset('randomGods').variants[8];
+    const ids = Array.from({ length: 8 }, (_, i) => `p${i}`);
+    const seenGoodGods = new Set();
+    const seenEvilGods = new Set();
+    for (let run = 0; run < 40; run++) {
+        const dealt = Object.values(f.config.assign(ids, cfg));
+        assert.equal(dealt.filter((r) => r.team === 'good').length, 5);
+        assert.equal(dealt.filter((r) => r.team === 'evil').length, 3);
+        assert.equal(dealt.filter((r) => r.team === 'neutral').length, 0);
+        dealt.filter((r) => r.team === 'good' && !['merlin', 'loyal'].includes(r.id)).forEach((r) => seenGoodGods.add(r.id));
+        dealt.filter((r) => r.team === 'evil' && !['assassin', 'minion'].includes(r.id)).forEach((r) => seenEvilGods.add(r.id));
+    }
+    assert.ok(seenGoodGods.size >= 3);
+    assert.ok(seenEvilGods.size >= 3);
+
+    const dup = clone(cfg);
+    dup.goodPool.push('merlin');
+    assert.ok(f.config.validate(dup, 8).some((err) => err.includes('必出好人角色不能同时出现在随机池')));
+
+    const short = clone(cfg);
+    short.evilPool = ['morgana'];
+    short.evilSlots = 2;
+    assert.ok(f.config.validate(short, 8).some((err) => err.includes('坏人候选神职少于随机席位')));
+});
 
 test('template export/import and local storage preserve all six recipes; unsupported and impossible configurations are rejected', () => {
     const f = engine();

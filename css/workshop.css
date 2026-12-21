@@ -1,55 +1,413 @@
 /* ==========================================================================
-   Avalon Workshop, Recipe Chips, Rules Catalog & Replay Drawer (Light Theme)
+   Avalon Goose-Goose-Duck Style Role Pool Selector & Reference Drawer
    ========================================================================== */
 
-.workshop-lobby #preset-select {
-    margin-top: 10px;
+.workshop-lobby {
+    padding: 13px 14px;
+    margin-bottom: 10px;
 }
 
-.lobby-template-heading {
+/* 1. Three-Mode Segmented Pill Switcher */
+.preset-segmented {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+    border-radius: 13px;
+    background: var(--surface-muted);
+    margin-bottom: 10px;
+}
+
+.seg-btn {
+    min-height: 36px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.seg-btn.active {
+    background: var(--surface);
+    color: var(--good-color);
+    font-weight: 800;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.guest-mode-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 11px;
+    border-radius: 11px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+    font-size: 0.8rem;
+    margin-bottom: 10px;
+}
+
+/* 2. Faction Seat Quota Bar */
+.faction-quota-bar {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    margin-bottom: 11px;
 }
 
-.mode-purity-pill {
+.quota-pill {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
+    height: 24px;
+    padding: 0 9px;
     border-radius: 999px;
-    font-size: 0.68rem;
+    font-size: 0.72rem;
     font-weight: 800;
 }
 
-.mode-purity-pill.is-pure {
-    background: #DCFCE7;
-    border: 1px solid #86EFAC;
-    color: #15803D;
+.quota-pill.good {
+    background: var(--good-soft);
+    color: #1D4ED8;
 }
 
-.mode-purity-pill.has-neutral {
+.quota-pill.evil {
+    background: var(--evil-soft);
+    color: #BE123C;
+}
+
+.quota-pill.neutral {
     background: var(--neutral-soft);
-    border: 1px solid var(--neutral-border);
-    color: var(--neutral-color);
+    color: #6D28D9;
 }
 
-.workshop-toolbar {
+.quota-tip {
+    margin-left: auto;
+    font-size: 0.68rem;
+    font-weight: 600;
+    color: var(--text-light);
+}
+
+/* 3. Goose-Goose-Duck Role Card Groups */
+.ggd-group {
+    margin-bottom: 11px;
+}
+
+.ggd-group.neutral-group {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--border-color);
+}
+
+.ggd-group-head {
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 8px 0 6px;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
 }
 
+.ggd-group-title {
+    font-size: 0.8rem;
+    font-weight: 800;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+}
+
+.ggd-group-title.good {
+    color: #1D4ED8;
+}
+
+.ggd-group-title.evil {
+    color: #BE123C;
+}
+
+.ggd-group-title.neutral {
+    color: #6D28D9;
+}
+
+.ggd-group-title small {
+    font-size: 0.69rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+/* Random Draw Count Stepper */
+.ggd-slot-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    color: #92400E;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+.ggd-slot-stepper button {
+    width: 19px;
+    height: 19px;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid #FCD34D;
+    background: #FFFFFF;
+    color: #92400E;
+    font-size: 0.78rem;
+    font-weight: 800;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.ggd-slot-stepper button:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.ggd-slot-stepper strong {
+    min-width: 12px;
+    text-align: center;
+    font-weight: 800;
+}
+
+.ggd-slot-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #FFFBEB;
+    border: 1px solid #FDE68A;
+    color: #92400E;
+    font-size: 0.7rem;
+    font-weight: 800;
+}
+
+/* 3-Column Role Tile Grid */
+.ggd-role-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+}
+
+.ggd-role-tile {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 40px;
+    padding: 6px 7px;
+    border-radius: 11px;
+    border: 1.5px solid var(--border-color);
+    background: var(--surface-subtle);
+    color: var(--text-primary);
+    cursor: pointer;
+    text-align: left;
+    transition: transform 0.1s ease, border-color 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.ggd-role-tile:active {
+    transform: scale(0.97);
+}
+
+.ggd-role-tile.state-off {
+    opacity: 0.56;
+    background: #F8FAFC;
+    border-color: #E2E8F0;
+    color: var(--text-muted);
+}
+
+/* Guaranteed ('fixed') State */
+.ggd-role-tile.team-good.state-fixed {
+    background: var(--good-soft);
+    border-color: #3B82F6;
+    color: #1E3A8A;
+    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.1);
+}
+
+.ggd-role-tile.team-evil.state-fixed {
+    background: var(--evil-soft);
+    border-color: #F43F5E;
+    color: #881337;
+    box-shadow: 0 2px 6px rgba(244, 63, 94, 0.1);
+}
+
+/* Random Pool ('pool') State */
+.ggd-role-tile.team-good.state-pool {
+    background: #FFFFFF;
+    border: 1.5px dashed #60A5FA;
+    color: #1D4ED8;
+}
+
+.ggd-role-tile.team-evil.state-pool {
+    background: #FFFFFF;
+    border: 1.5px dashed #FB7185;
+    color: #BE123C;
+}
+
+.ggd-role-tile.team-neutral.state-pool {
+    background: var(--neutral-soft);
+    border: 1.5px dashed #A78BFA;
+    color: #5B21B6;
+}
+
+.ggd-tile-icon {
+    font-size: 0.96rem;
+    line-height: 1;
+    flex-shrink: 0;
+}
+
+.ggd-tile-name {
+    font-size: 0.74rem;
+    font-weight: 800;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ggd-tile-badge {
+    position: absolute;
+    top: -6px;
+    right: 4px;
+    padding: 0 5px;
+    border-radius: 999px;
+    font-size: 0.55rem;
+    font-weight: 800;
+    line-height: 1.45;
+}
+
+.ggd-role-tile.team-good .badge-fixed {
+    background: var(--good-color);
+    color: #FFFFFF;
+}
+
+.ggd-role-tile.team-evil .badge-fixed {
+    background: var(--reject-color);
+    color: #FFFFFF;
+}
+
+.badge-pool {
+    background: #FEF3C7;
+    border: 1px solid #FCD34D;
+    color: #92400E;
+}
+
+/* 4. Compact Rule Toggle Switches Row */
+.ggd-switches-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    margin: 10px 0 9px;
+}
+
+.ggd-switch-pill {
+    min-height: 33px;
+    padding: 0 6px;
+    border-radius: 10px;
+    border: 1px solid var(--border-color);
+    background: var(--surface-subtle);
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.ggd-switch-pill:disabled {
+    cursor: default;
+}
+
+.ggd-switch-pill.is-on {
+    background: var(--good-soft);
+    border-color: var(--good-border);
+    color: #1D4ED8;
+}
+
+.ggd-switch-pill.is-on.neutral {
+    background: var(--neutral-soft);
+    border-color: var(--neutral-border);
+    color: #6D28D9;
+}
+
+.ggd-switch-pill.is-on.amber {
+    background: #FFFBEB;
+    border-color: #FDE68A;
+    color: #B45309;
+}
+
+/* 5. Role Ability Spotlight Strip */
+.ggd-spotlight {
+    padding: 8px 10px;
+    border-radius: 11px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border-color);
+}
+
+.ggd-spotlight-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 3px;
+    font-size: 0.77rem;
+}
+
+.spot-state {
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.64rem;
+    font-weight: 800;
+    background: var(--surface-muted);
+    color: var(--text-muted);
+}
+
+.spot-state.state-fixed {
+    background: var(--good-soft);
+    color: #1D4ED8;
+}
+
+.spot-state.state-pool {
+    background: #FEF3C7;
+    color: #92400E;
+}
+
+.ggd-spotlight p {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.ggd-footer-links {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-top: 6px;
+}
+
+.subtle-btn {
+    color: var(--text-muted) !important;
+    font-size: 0.75rem !important;
+}
+
+/* ==========================================================================
+   Reference Summary, Advanced Workshop Dialog & Replay Drawer
+   ========================================================================== */
+
 .recipe-summary {
-    margin-top: 8px;
+    margin-top: 6px;
 }
 
 .recipe-subcaption {
     display: block;
-    margin: 8px 0 6px;
-    font-size: 0.76rem;
+    margin: 8px 0 5px;
+    font-size: 0.75rem;
     font-weight: 700;
     color: var(--text-muted);
 }
@@ -64,20 +422,15 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 30px;
+    min-height: 29px;
     padding: 0 10px;
     border-radius: 999px;
     border: 1px solid var(--border-color);
     background: var(--surface-subtle);
     color: var(--text-primary);
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 700;
     cursor: pointer;
-    transition: transform 0.1s ease, background-color 0.14s ease;
-}
-
-.recipe-chip:active {
-    transform: scale(0.97);
 }
 
 .recipe-chip.team-good {
@@ -98,12 +451,6 @@
     color: #6D28D9;
 }
 
-.recipe-chip.event-chip {
-    background: var(--amber-soft);
-    border-color: #FDE68A;
-    color: #B45309;
-}
-
 .recipe-pool-block {
     margin-top: 8px;
 }
@@ -112,7 +459,7 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 8px;
-    margin: 12px 0 10px;
+    margin: 12px 0 6px;
 }
 
 .recipe-facts > div {
@@ -123,39 +470,18 @@
 }
 
 .recipe-facts dt {
-    font-size: 0.7rem;
+    font-size: 0.69rem;
     font-weight: 600;
     color: var(--text-muted);
 }
 
 .recipe-facts dd {
     margin: 2px 0 0;
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     font-weight: 800;
     color: var(--text-primary);
 }
 
-.recipe-details {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--surface-muted);
-    font-size: 0.77rem;
-    color: var(--text-secondary);
-    line-height: 1.5;
-}
-
-.recipe-details summary {
-    cursor: pointer;
-    font-weight: 700;
-    color: var(--good-color);
-    user-select: none;
-}
-
-.recipe-details p {
-    margin: 6px 0 0;
-}
-
-/* Workshop & Reference Dialogs */
 .workshop-dialog {
     width: min(96vw, 540px);
 }
@@ -172,7 +498,7 @@
 
 .dialog-heading h2 {
     margin: 0;
-    font-size: 1.08rem;
+    font-size: 1.06rem;
     font-weight: 800;
 }
 
@@ -196,13 +522,13 @@
 
 .count-tabs button,
 .reference-tabs button {
-    min-height: 34px;
+    min-height: 33px;
     padding: 0 12px;
     border-radius: 999px;
     border: 1px solid var(--border-strong);
     background: var(--surface-subtle);
     color: var(--text-secondary);
-    font-size: 0.78rem;
+    font-size: 0.77rem;
     font-weight: 700;
     cursor: pointer;
 }
@@ -224,7 +550,7 @@
 
 .editor-section h3 {
     margin: 0 0 8px;
-    font-size: 0.92rem;
+    font-size: 0.9rem;
 }
 
 #role-total {
@@ -235,8 +561,8 @@
 
 .role-editor-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 8px;
 }
 
 .editor-role-group {
@@ -248,7 +574,7 @@
 
 .editor-role-group h4 {
     margin: 0 0 6px;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     color: var(--text-muted);
 }
 
@@ -257,15 +583,15 @@
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 4px 0;
-    font-size: 0.8rem;
+    padding: 3px 0;
+    font-size: 0.79rem;
     font-weight: 600;
 }
 
 .role-count-row input[type="number"] {
-    width: 58px;
-    height: 32px;
-    padding: 0 6px;
+    width: 54px;
+    height: 30px;
+    padding: 0 5px;
     text-align: center;
 }
 
@@ -279,28 +605,28 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 700;
 }
 
 .neutral-editor input[type="number"] {
-    width: 64px;
-    height: 34px;
+    width: 60px;
+    height: 32px;
 }
 
 .check-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px 12px;
-    margin: 8px 0;
-    font-size: 0.8rem;
+    gap: 7px 12px;
+    margin: 7px 0;
+    font-size: 0.78rem;
     font-weight: 600;
 }
 
 .check-list label {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
 }
 
@@ -315,7 +641,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     font-weight: 700;
     color: var(--text-secondary);
 }
@@ -329,7 +655,7 @@
 .replay-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.76rem;
+    font-size: 0.75rem;
     background: var(--surface);
     border-radius: 10px;
     overflow: hidden;
@@ -346,7 +672,7 @@
 .mission-editor td,
 .replay-table th,
 .replay-table td {
-    padding: 7px 6px;
+    padding: 6px;
     border: 1px solid var(--border-color);
     text-align: center;
 }
@@ -363,8 +689,8 @@
 }
 
 .mission-editor input[type="number"] {
-    width: 48px;
-    height: 32px;
+    width: 46px;
+    height: 30px;
     padding: 0 4px;
     text-align: center;
 }
@@ -372,7 +698,7 @@
 .event-editor {
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 6px;
     margin-top: 10px;
 }
 
@@ -380,7 +706,7 @@
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 7px 10px;
     border-radius: 10px;
     background: var(--surface);
     border: 1px solid var(--border-color);
@@ -393,23 +719,23 @@
 
 .event-option strong {
     display: block;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
 }
 
 .event-option small {
     display: block;
-    font-size: 0.74rem;
+    font-size: 0.73rem;
     color: var(--text-secondary);
     line-height: 1.4;
 }
 
 .workshop-errors {
-    padding: 9px 12px;
+    padding: 8px 12px;
     border-radius: 11px;
     background: #ECFDF5;
     border: 1px solid #A7F3D0;
     color: #065F46;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     font-weight: 700;
     margin-bottom: 12px;
 }
@@ -426,13 +752,17 @@
     gap: 8px;
 }
 
-.workshop-actions .btn {
-    min-height: 40px;
-    font-size: 0.8rem;
-    padding: 0 8px;
+.workshop-actions.workshop-actions-4 {
+    grid-template-columns: repeat(4, 1fr);
 }
 
-/* Reference Guide, Role Catalog & Timeline */
+.workshop-actions .btn {
+    min-height: 39px;
+    font-size: 0.78rem;
+    padding: 0 6px;
+}
+
+/* Reference Drawer */
 #reference-content {
     max-height: 58dvh;
     overflow-y: auto;
@@ -460,16 +790,16 @@
 
 .guide-card h3 {
     margin: 0 0 8px;
-    font-size: 0.92rem;
+    font-size: 0.9rem;
 }
 
 .guide-card ul,
 .guide-card ol {
     margin: 0;
     padding-left: 18px;
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     color: var(--text-secondary);
-    line-height: 1.58;
+    line-height: 1.56;
 }
 
 .guide-card li + li {
@@ -482,17 +812,17 @@
 
 .reference-section h3 {
     margin: 0 0 8px;
-    font-size: 0.9rem;
+    font-size: 0.88rem;
     font-weight: 800;
     color: var(--text-primary);
 }
 
 .catalog-entry {
-    padding: 10px 12px;
+    padding: 9px 12px;
     border-radius: 12px;
     background: var(--surface-subtle);
     border: 1px solid var(--border-color);
-    margin-bottom: 8px;
+    margin-bottom: 7px;
 }
 
 .catalog-entry.is-focused {
@@ -502,8 +832,8 @@
 }
 
 .catalog-entry h4 {
-    margin: 0 0 4px;
-    font-size: 0.85rem;
+    margin: 0 0 3px;
+    font-size: 0.84rem;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -511,15 +841,15 @@
 
 .catalog-entry p {
     margin: 0;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     color: var(--text-secondary);
-    line-height: 1.48;
+    line-height: 1.46;
 }
 
 .catalog-team-badge {
     padding: 1px 7px;
     border-radius: 999px;
-    font-size: 0.66rem;
+    font-size: 0.65rem;
     font-weight: 800;
     background: var(--surface-muted);
     color: var(--text-secondary);
@@ -548,7 +878,7 @@
 
 .unused-catalog summary {
     cursor: pointer;
-    font-size: 0.8rem;
+    font-size: 0.78rem;
     font-weight: 700;
     color: var(--good-color);
     margin-bottom: 8px;
@@ -560,7 +890,7 @@
     border-radius: 10px;
     background: var(--surface-subtle);
     border: 1px solid var(--border-color);
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     color: var(--text-primary);
 }
 
@@ -581,7 +911,7 @@
     border-radius: 11px;
     background: var(--surface-subtle);
     border: 1px solid var(--border-color);
-    font-size: 0.78rem;
+    font-size: 0.77rem;
 }
 
 .timeline-round {
@@ -590,7 +920,7 @@
     border-radius: 999px;
     background: var(--good-soft);
     color: #1D4ED8;
-    font-size: 0.68rem;
+    font-size: 0.67rem;
     font-weight: 800;
 }
 

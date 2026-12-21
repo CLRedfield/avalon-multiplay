@@ -368,7 +368,7 @@
         }, 380);
     }
 
-    function createLocalLobbyRoom(count = 6, hostName = KNIGHT_NAMES[0], presetId = 'classic') {
+    function createLocalLobbyRoom(count = 6, hostName = KNIGHT_NAMES[0], presetId = 'randomGods') {
         const ids = Array.from({ length: count }, (_, i) => 'p' + i);
         const template = GameConfig.preset(presetId);
         room = {
@@ -400,12 +400,12 @@
     document.addEventListener('DOMContentLoaded', () => {
         RoomManager.restoreSession = async () => false;
         RoomManager.createRoom = async (playerName) => {
-            createLocalLobbyRoom(6, playerName || KNIGHT_NAMES[0], 'classic');
+            createLocalLobbyRoom(6, playerName || KNIGHT_NAMES[0], 'randomGods');
             sync();
             return 'K7M9';
         };
         RoomManager.joinRoom = async (roomCode, playerName) => {
-            createLocalLobbyRoom(6, playerName || KNIGHT_NAMES[0], 'classic');
+            createLocalLobbyRoom(6, playerName || KNIGHT_NAMES[0], 'randomGods');
             room.code = (roomCode || 'K7M9').slice(0, 4).toUpperCase();
             sync();
         };
@@ -460,7 +460,15 @@
                 if (count < 5 || count > 10) return;
 
                 if (scene === 'lobby') {
-                    createLocalLobbyRoom(count, KNIGHT_NAMES[0], 'classic');
+                    createLocalLobbyRoom(count, KNIGHT_NAMES[0], 'randomGods');
+                    sync();
+                    return;
+                }
+
+                if (scene === 'randomPlay') {
+                    createLocalLobbyRoom(count, KNIGHT_NAMES[0], 'randomGods');
+                    sync();
+                    await RoomManager.startGame();
                     sync();
                     return;
                 }

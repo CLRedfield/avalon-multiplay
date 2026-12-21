@@ -3,7 +3,8 @@
 ## 1. 界面原型图与实机验收截图
 
 - **亮色《狼人杀》风视觉原型图**：`docs/design/game-ui-concept-light.jpg`
-- **手机竖屏实机渲染截图（`390×844`）**：`docs/design/game-ui-live-light.png`
+- **手机竖屏对局桌面实机截图（`390×844`）**：`docs/design/game-ui-live-light.png`
+- **《鹅鸭杀》式盲抽角色点选大厅实机截图（`390×844`）**：`docs/design/game-ui-lobby-ggd.png`
 - **运行时独立角色头像素材**：`assets/avatars/seat-1.png` — `assets/avatars/seat-10.png`（10 枚透明底 Q 版奇幻圆桌角色头像，零外部生图缓存依赖）
 - **目标设备与视口**：手机竖屏优先（`390×844` / `9:16`，5—10 人全员同屏一镜到底，兼容 `350px` 小屏手机与桌面端居中视口）
 

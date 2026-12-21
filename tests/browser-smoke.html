@@ -11,11 +11,11 @@ button:hover{background:#EFF6FF;border-color:#93C5FD;color:#1D4ED8}
 button.primary-pill{background:#2563EB;border-color:#1D4ED8;color:#FFFFFF}
 button.primary-pill:hover{background:#1D4ED8;color:#FFFFFF}
 label.inline-ctrl{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#334155;cursor:pointer}
-iframe{width:100%;height:calc(100vh - 50px);border:0;display:block}
+iframe{width:100%;height:calc(100vh - 46px);border:0;display:block}
 </style>
 <header>
     <div class="bar-group">
-        <strong>🎮 自由试玩</strong>
+        <strong>🎮 试玩台</strong>
         <label class="inline-ctrl">人数
             <select id="play-count">
                 <option value="5">5 人</option>
@@ -26,22 +26,21 @@ iframe{width:100%;height:calc(100vh - 50px);border:0;display:block}
                 <option value="10">10 人</option>
             </select>
         </label>
-        <button type="button" id="start-classic-play" class="primary-pill">新开经典局(无中立)</button>
-        <button type="button" id="open-classic-lobby">进候场大厅</button>
-        <label class="inline-ctrl">当前手机视角
+        <button type="button" id="open-classic-lobby" class="primary-pill">🏠 选角大厅</button>
+        <button type="button" id="start-random-play">🎲 直接开随机神职局</button>
+        <button type="button" id="start-classic-play">⚔️ 直接开经典局</button>
+        <label class="inline-ctrl">视角
             <select id="active-seat"><option value="p0">1号 亚瑟王</option></select>
         </label>
         <label class="inline-ctrl" title="勾选后其余座位会自动准备、组队、投票、出牌与刺杀；取消勾选可手动切视角操控所有人">
-            <input type="checkbox" id="auto-bots" checked> 🤖 其余玩家自动陪玩
+            <input type="checkbox" id="auto-bots" checked> 🤖 自动陪玩
         </label>
     </div>
     <span class="bar-sep"></span>
     <div class="bar-group">
-        <span style="color:#64748B;font-weight:700;">快速跳场景：</span>
         <button type="button" data-count="8" data-scene="vote">8人表决</button>
         <button type="button" data-count="8" data-scene="voteResult">8人亮票</button>
         <button type="button" data-count="6" data-scene="board">6人选人</button>
-        <button type="button" data-count="7" data-scene="skill">7人技能</button>
         <button type="button" data-count="10" data-scene="ended">10人复盘</button>
         <input type="hidden" id="fixture-role" value="spy">
     </div>
@@ -70,11 +69,19 @@ iframe{width:100%;height:calc(100vh - 50px);border:0;display:block}
         post({ type: 'avalon-ui-fixture', count: Number(count), scene, role, autoBots });
     };
 
+    document.getElementById('open-classic-lobby').onclick = () => {
+        const count = Number(document.getElementById('play-count').value);
+        sendScene(count, 'lobby', 'merlin', autoBotsInput.checked);
+    };
+    document.getElementById('start-random-play').onclick = () => {
+        const count = Number(document.getElementById('play-count').value);
+        sendScene(count, 'randomPlay', 'merlin', autoBotsInput.checked);
+    };
     document.getElementById('start-classic-play').onclick = () => {
         const count = Number(document.getElementById('play-count').value);
         sendScene(count, 'classicPlay', 'merlin', autoBotsInput.checked);
     };
-    document.getElementById('open-classic-lobby').onclick = () => {
+    document.getElementById('play-count').onchange = () => {
         const count = Number(document.getElementById('play-count').value);
         sendScene(count, 'lobby', 'merlin', autoBotsInput.checked);
     };
@@ -101,7 +108,7 @@ iframe{width:100%;height:calc(100vh - 50px);border:0;display:block}
                 sendScene(params.get('count') || 8, params.get('scene'), params.get('role') || 'spy', isBare ? false : autoBotsInput.checked);
             } else if (!isBare) {
                 const count = Number(document.getElementById('play-count').value) || 6;
-                sendScene(count, 'classicPlay', 'merlin', true);
+                sendScene(count, 'lobby', 'merlin', true);
             }
         }, 120);
     });

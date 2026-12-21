@@ -158,7 +158,7 @@ const RoomManager = {
             createdAt: Date.now(),
             brokerUrl: database.brokerUrl,
             settings: {
-                template: GameConfig.preset('classic')
+                template: GameConfig.preset('randomGods')
             },
             players: {
                 [this.playerId]: {
