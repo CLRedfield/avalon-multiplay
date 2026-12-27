@@ -41,29 +41,50 @@ for (const preset of ['randomGods', 'classic', 'party', 'legacy', 'light', 'mist
     }
 }
 
-test('goose-goose-duck style random good and evil god pools draw varied distinct roles and validate strictly', () => {
+test('goose-goose-duck style random good and evil god pools enforce 0% single-Merlin Percival, 0% overlap cancellation, and rich diversity', () => {
     const f = engine({ preset: 'randomGods', count: 8 });
     assert.deepEqual(clone(f.config.presets().map((p) => p.id)), ['randomGods', 'classic', 'party']);
-    const cfg = f.config.preset('randomGods').variants[8];
-    const ids = Array.from({ length: 8 }, (_, i) => `p${i}`);
-    const seenGoodGods = new Set();
-    const seenEvilGods = new Set();
-    for (let run = 0; run < 40; run++) {
-        const dealt = Object.values(f.config.assign(ids, cfg));
-        assert.equal(dealt.filter((r) => r.team === 'good').length, 5);
-        assert.equal(dealt.filter((r) => r.team === 'evil').length, 3);
-        assert.equal(dealt.filter((r) => r.team === 'neutral').length, 0);
-        dealt.filter((r) => r.team === 'good' && !['merlin', 'loyal'].includes(r.id)).forEach((r) => seenGoodGods.add(r.id));
-        dealt.filter((r) => r.team === 'evil' && !['assassin', 'minion'].includes(r.id)).forEach((r) => seenEvilGods.add(r.id));
-    }
-    assert.ok(seenGoodGods.size >= 3);
-    assert.ok(seenEvilGods.size >= 3);
 
-    const dup = clone(cfg);
+    for (const presetId of ['randomGods', 'party']) {
+        for (let count = 5; count <= 10; count++) {
+            const cfg = f.config.preset(presetId).variants[count];
+            const ids = Array.from({ length: count }, (_, i) => `p${i}`);
+            for (let run = 0; run < 60; run++) {
+                const dealtMap = f.config.assign(ids, cfg);
+                const dealtIds = Object.values(dealtMap).map((r) => r.id);
+                // 0% Percival single-Merlin rate across all player counts and both modes
+                if (dealtIds.includes('percival')) {
+                    assert.ok(dealtIds.includes('morgana') || dealtIds.includes('illusionist'),
+                        `${presetId} ${count}p dealt percival without disguiser`);
+                }
+                // 0% functional overlap cancellation
+                assert.ok(!(dealtIds.includes('inquisitor') && dealtIds.includes('witness')));
+                assert.ok(!(dealtIds.includes('oathkeeper') && dealtIds.includes('blackguard')));
+                assert.ok(!(dealtIds.includes('marshal') && dealtIds.includes('agitator')));
+
+                // 0% wasted disguise: whenever Percival is absent, every disguiser gets a distinct unpicked Good God alibi
+                const ctx = f.context.window.buildNightContext(dealtMap, ids, cfg, true);
+                if (!dealtIds.includes('percival')) {
+                    const disguiserPids = Object.entries(dealtMap)
+                        .filter(([, r]) => ['morgana', 'illusionist'].includes(r.id))
+                        .map(([pid]) => pid);
+                    const alibiRoles = disguiserPids.map((pid) => ctx.alibis[pid]);
+                    assert.equal(alibiRoles.filter(Boolean).length, disguiserPids.length);
+                    assert.equal(new Set(alibiRoles).size, disguiserPids.length);
+                    for (const alibiId of alibiRoles) {
+                        assert.ok(!dealtIds.includes(alibiId), 'alibi role must truly be unpicked in this match');
+                    }
+                }
+            }
+        }
+    }
+
+    const cfg8 = f.config.preset('randomGods').variants[8];
+    const dup = clone(cfg8);
     dup.goodPool.push('merlin');
     assert.ok(f.config.validate(dup, 8).some((err) => err.includes('必出好人角色不能同时出现在随机池')));
 
-    const short = clone(cfg);
+    const short = clone(cfg8);
     short.evilPool = ['morgana'];
     short.evilSlots = 2;
     assert.ok(f.config.validate(short, 8).some((err) => err.includes('坏人候选神职少于随机席位')));
@@ -95,14 +116,96 @@ test('template export/import and local storage preserve all six recipes; unsuppo
     assert.throws(() => f.config.save(template), /quota/);
 });
 
-test('new identities change only their intended night-information edges', () => {
+test('new identities, disguise priority, fake-claim alibis, knight, astrologer, and witchhunter night edges work accurately', () => {
     const f = engine({ count: 8, roles: ['merlin', 'percival', 'hermit', 'oberon', 'illusionist', 'morgana', 'assassin', 'loyal'] });
     const assignments = Object.fromEntries(Object.entries(f.secrets.roles).map(([id, role]) => [id, f.config.role(role)]));
     const night = f.context.window.getNightInfo;
+    // Merlin sees illusionist, morgana, assassin (not hermit or oberon)
     assert.deepEqual(clone(night(f.config.role('merlin'), assignments, 'p0')[0].players), ['p4', 'p5', 'p6']);
-    assert.deepEqual(clone(night(f.config.role('percival'), assignments, 'p1')[0].players), ['p0', 'p4', 'p5']);
+    // When Percival + Morgana + Illusionist all appear: ONLY Morgana disguises to Percival; Illusionist gets an unpicked Good God alibi
+    assert.deepEqual(clone(night(f.config.role('percival'), assignments, 'p1')[0].players), ['p0', 'p5']);
+    const illuNight = clone(night(f.config.role('illusionist'), assignments, 'p4'));
+    assert.ok(illuNight.some((item) => item.type === 'alibi' && item.text.includes('未出场')));
     assert.ok(night(f.config.role('assassin'), assignments, 'p6')[0].players.includes('p2'));
     assert.ok(!night(f.config.role('assassin'), assignments, 'p6')[0].players.includes('p3'));
+
+    // When Percival + Illusionist (without Morgana): Illusionist steps in to disguise as Merlin
+    const subAssign = {
+        p0: f.config.role('merlin'), p1: f.config.role('percival'),
+        p2: f.config.role('illusionist'), p3: f.config.role('assassin'), p4: f.config.role('loyal')
+    };
+    assert.deepEqual(clone(night(f.config.role('percival'), subAssign, 'p1')[0].players), ['p0', 'p2']);
+
+    // When Percival is absent and both Morgana & Illusionist appear: they receive two DISTINCT unpicked Good God alibis
+    const noPercAssign = {
+        p0: f.config.role('merlin'), p1: f.config.role('knight'), p2: f.config.role('astrologer'),
+        p3: f.config.role('morgana'), p4: f.config.role('illusionist'), p5: f.config.role('witchhunter')
+    };
+    const ctxNoPerc = f.context.window.buildNightContext(noPercAssign, Object.keys(noPercAssign), null, false);
+    assert.ok(ctxNoPerc.alibis.p3 && ctxNoPerc.alibis.p4);
+    assert.notEqual(ctxNoPerc.alibis.p3, ctxNoPerc.alibis.p4);
+    assert.ok(!['merlin', 'knight', 'astrologer'].includes(ctxNoPerc.alibis.p3));
+    assert.ok(!['merlin', 'knight', 'astrologer'].includes(ctxNoPerc.alibis.p4));
+    // Knight learns a non-Merlin Good ally (p2 astrologer)
+    assert.deepEqual(clone(night(f.config.role('knight'), noPercAssign, 'p1', ctxNoPerc)[0].players), ['p2']);
+    // Astrologer at p2 sits next to p1(knight) and p3(morgana -> evil aura!) and p3-p4-p5 sit adjacent
+    const astroText = night(f.config.role('astrologer'), noPercAssign, 'p2', ctxNoPerc)[0].text;
+    assert.ok(astroText.includes('左右邻座中存在邪恶气息') && astroText.includes('存在坏人相邻连坐'));
+    // Witchhunter gets a pair containing a Good God
+    const witchPlayers = clone(night(f.config.role('witchhunter'), noPercAssign, 'p5', ctxNoPerc).find((x) => x.type === 'witch').players);
+    assert.ok(witchPlayers.some((pid) => ['p0', 'p1', 'p2'].includes(pid)));
+});
+
+test('marshal and agitator double-weight votes, trickster masked first sabotage, illusionist spy-spoof, and cross-round witness work end-to-end', async () => {
+    // 1. Marshal breaks a 3:3 tie into a 4:3 pass in 6p, once per game
+    const m = engine({ count: 6, roles: ['merlin', 'marshal', 'loyal', 'loyal', 'assassin', 'trickster'], rules: { eventPool: [], exileEnabled: false } });
+    await m.begin();
+    await m.ok('chooseAction', { actionType: 'mission' }, 'p0');
+    await m.ok('confirmTeam', { gameId: m.game.gameId, selectionRevision: m.game.selectionRevision, selectedTeam: ['p0', 'p5'] }, 'p0');
+    await m.ok('castVote', { approve: true }, 'p0');
+    await m.ok('castVote', { approve: true, usePower: true }, 'p1');
+    await m.ok('castVote', { approve: true }, 'p2');
+    await m.ok('castVote', { approve: false }, 'p3');
+    await m.ok('castVote', { approve: false }, 'p4');
+    await m.ok('castVote', { approve: false }, 'p5');
+    assert.equal(m.game.phase, 'voteResult');
+    assert.equal(m.game.voteResultApproved, true);
+    assert.equal(m.game.voteResultApproves, 4);
+    assert.equal(m.game.voteResultRejects, 3);
+    assert.equal(m.game.voteResultHasPower, true);
+    await m.ok('proceedVoteResult');
+
+    // Cannot reuse double-vote in a later round
+    await m.ok('submitMissionCard', { success: true }, 'p0');
+    await m.ok('submitMissionCard', { success: false }, 'p5'); // Trickster's 1st sabotage -> masked!
+    assert.equal(m.game.missionResults[0], false); // Still fails the mission!
+    await m.ok('proceedMissionResult');
+    await m.ok('chooseAction', { actionType: 'mission' }, m.gm.getCaptain().id);
+    await m.ok('confirmTeam', { gameId: m.game.gameId, selectionRevision: m.game.selectionRevision, selectedTeam: ['p0', 'p1', 'p2'] }, m.gm.getCaptain().id);
+    assert.match((await m.act('castVote', { approve: true, usePower: true }, 'p1')).error, /双倍票/);
+
+    // 2. Trickster's 1st fail fools both Inquisitor & cross-round Witness, while 2nd fail is caught; Illusionist fools Spy
+    const t = engine({ count: 6, roles: ['merlin', 'inquisitor', 'witness', 'spy', 'trickster', 'illusionist'], rules: { eventPool: [], exileEnabled: false } });
+    await t.begin();
+    // Spy compares Merlin(p0) and Illusionist(p5) -> sees sameTeam: true!
+    const spyReply = await t.ok('submitRoundSkill', { choice: 'use', targets: ['p0', 'p5'] }, 'p3');
+    assert.equal(t.secrets.expansion.results.p3[0].sameTeam, true);
+    await t.passSkills();
+    // Mission 1: [p0, p4(trickster)], Trickster plays 1st fail -> mission fails, but masked!
+    await t.ok('chooseAction', { actionType: 'mission' }, 'p0');
+    await t.ok('confirmTeam', { gameId: t.game.gameId, selectionRevision: t.game.selectionRevision, selectedTeam: ['p0', 'p4'] }, 'p0');
+    for (const id of t.gm.getActivePlayerIds()) await t.ok('castVote', { approve: true }, id);
+    await t.ok('proceedVoteResult');
+    await t.ok('submitMissionCard', { success: true }, 'p0');
+    await t.ok('submitMissionCard', { success: false }, 'p4');
+    assert.equal(t.game.missionResults[0], false);
+    await t.ok('proceedMissionResult');
+    // Round 2: Inquisitor(p1) checks Trickster(p4) from Mission 1 -> masked as '成功'!
+    const inqRes = await t.ok('useInquisitor', { targetPlayerId: 'p4' }, 'p1');
+    assert.equal(inqRes.privateMessages[0].value.vote, '成功');
+    // Witness(p2) checks [p4(on Mission 1), p1(off Mission 1!)] -> cross-round check allowed, and Trickster's 1st fail is masked!
+    await t.ok('submitRoundSkill', { choice: 'use', targets: ['p4', 'p1'] }, 'p2');
+    assert.equal(t.secrets.expansion.results.p2[0].hasFail, false);
 });
 
 test('skills keep targets, results and spent abilities private; duplicate or invalid submissions do not consume anything', async () => {

@@ -72,9 +72,14 @@ Object.assign(GameManager, {
         if (good.length && evil.length) return shuffleList([good[0], evil[0]]);
         return shuffleList(others).slice(0, 2);
     },
-    createExpansionSecrets(secrets, playerIds) {
+    createExpansionSecrets(secrets, playerIds, rules = null) {
+        const roleObjs = Object.fromEntries(playerIds.map((id) => [id, GameConfig.role(secrets.roles[id])]));
+        const nightCtx = typeof buildNightContext === 'function'
+            ? buildNightContext(roleObjs, playerIds, rules, true)
+            : null;
         secrets.expansion = {
             used: {}, shields: {}, predictions: {}, bountyTargets: {}, submissions: {},
+            alibis: nightCtx?.alibis ? { ...nightCtx.alibis } : {},
             deck: null, results: {}, log: []
         };
         const predictionPool = this.validGamblerPredictions();
@@ -82,6 +87,7 @@ Object.assign(GameManager, {
             if (secrets.roles[id] === 'gambler') secrets.expansion.predictions[id] = [...shuffleList(predictionPool)[0]];
             if (secrets.roles[id] === 'bountyhunter') secrets.expansion.bountyTargets[id] = this.pickBountyTargets(playerIds, secrets.roles, id);
         }
+        return nightCtx;
     },
     expansionForPlayer(secrets, playerId) {
         const state = secrets.expansion;
@@ -219,12 +225,19 @@ Object.assign(GameManager, {
                 state.predictions[playerId] = [...payload.predictions];
             } else if (role === 'spy') {
                 if (!pairValid) return '请选择两名不同的其他在场玩家';
-                result = { kind: 'spy', targets: [...targets], sameTeam: GameConfig.role(secrets.roles[targets[0]]).team === GameConfig.role(secrets.roles[targets[1]]).team, mission: game.currentMission + 1 };
+                const apparentTeam = (rid) => rid === 'illusionist' ? 'good' : GameConfig.role(rid)?.team;
+                result = { kind: 'spy', targets: [...targets], sameTeam: apparentTeam(secrets.roles[targets[0]]) === apparentTeam(secrets.roles[targets[1]]), mission: game.currentMission + 1 };
             } else if (role === 'witness') {
-                const previous = game.missionTeamHistory?.[game.currentMission - 1] || [];
-                if (!Array.isArray(targets) || targets.length !== 2 || new Set(targets).size !== 2 || targets.includes(playerId)
-                    || !targets.every((id) => previous.includes(id) && typeof secrets.missionHistory?.[id]?.[game.currentMission - 1] === 'boolean')) return '请选择上一场任务的两名其他队员';
-                result = { kind: 'witness', targets: [...targets], hasFail: targets.some((id) => secrets.missionHistory[id][game.currentMission - 1] === false), mission: game.currentMission };
+                if (game.currentMission < 1 || !pairValid) return '请选择两名不同的其他在场玩家';
+                const hasUnmaskedFail = (pid) => {
+                    const hist = secrets.missionHistory?.[pid] || {};
+                    return Object.entries(hist).some(([mIdx, card]) =>
+                        Number(mIdx) < game.currentMission
+                        && card === false
+                        && secrets.tricksterMaskedMission?.[pid] !== Number(mIdx)
+                    );
+                };
+                result = { kind: 'witness', targets: [...targets], hasFail: targets.some(hasUnmaskedFail), mission: game.currentMission };
             } else if (['oathkeeper', 'blackguard'].includes(role)) {
                 if (!Array.isArray(targets) || targets.length !== 1 || !selectable.includes(targets[0])) return '请选择一名其他在场玩家';
                 if (!this.canExile(game)) return '本场不能放逐，无需消耗保护';
@@ -302,6 +315,8 @@ Object.assign(GameManager, {
             skills: GameConfig.clone(secrets.expansion?.log || []),
             predictions: GameConfig.clone(secrets.expansion?.predictions || {}),
             bountyTargets: GameConfig.clone(secrets.expansion?.bountyTargets || {}),
+            alibis: GameConfig.clone(secrets.expansion?.alibis || {}),
+            tricksterMaskedMission: GameConfig.clone(secrets.tricksterMaskedMission || {}),
             inquisitorResults: GameConfig.clone(secrets.inquisitorResults || {})
         };
     }

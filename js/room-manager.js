@@ -443,15 +443,17 @@ const RoomManager = {
                     neutralFailUsage: {},
                     privateStates: {}
                 };
-                GameManager.createExpansionSecrets(preparedSecrets, playerIds);
+                const nightCtx = GameManager.createExpansionSecrets(preparedSecrets, playerIds, rules);
                 preparedPrivateRoles = playerIds.map((playerId) => {
                     const value = {
                         type: 'role',
                         gameId,
                         roleId: roles[playerId],
-                        nightInfo: getNightInfo(roleAssignments[playerId], roleAssignments, playerId),
+                        nightInfo: getNightInfo(roleAssignments[playerId], roleAssignments, playerId, nightCtx),
                         neutralFailUsed: false,
                         neutralFailCount: 0,
+                        powerVoteUsed: false,
+                        tricksterUsed: false,
                         expansion: GameManager.expansionForPlayer(preparedSecrets, playerId)
                     };
                     preparedSecrets.privateStates[playerId] = value;
@@ -541,6 +543,8 @@ const RoomManager = {
         GameManager.privateGameId = null;
         GameManager.privateNeutralFailUsed = false;
         GameManager.privateNeutralFailCount = 0;
+        GameManager.privatePowerVoteUsed = false;
+        GameManager.privateTricksterUsed = false;
         GameManager.privateExpansion = null;
         GameManager.privateInquisitorUsed = false;
     },
@@ -665,6 +669,8 @@ const RoomManager = {
             GameManager.privateNightInfo = [];
             GameManager.privateNeutralFailUsed = false;
             GameManager.privateNeutralFailCount = 0;
+            GameManager.privatePowerVoteUsed = false;
+            GameManager.privateTricksterUsed = false;
             GameManager.privateExpansion = null;
             GameManager.privateInquisitorUsed = false;
             GameManager.lastPrivateInquisitorResult = null;

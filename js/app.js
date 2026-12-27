@@ -11,6 +11,7 @@ const App = {
     },
     nicknameKey: 'avalon_player_name_v1',
     assassinDraftTarget: null,
+    powerVoteArmed: false,
     _autoMissionChoiceKey: null,
     roomActionPending: false,
     sessionRestorePending: true,
@@ -589,8 +590,16 @@ const App = {
         }, '准备失败');
     },
 
+    togglePowerVote() {
+        if (!GameManager.canUsePowerVote()) return;
+        this.powerVoteArmed = !this.powerVoteArmed;
+        if (GameManager.gameData) window.onGameChange(GameManager.gameData);
+    },
+
     castVote(approve) {
-        return this.runGameAction(() => GameManager.castVote(approve), '投票失败');
+        const usePower = this.powerVoteArmed && GameManager.canUsePowerVote();
+        this.powerVoteArmed = false;
+        return this.runGameAction(() => GameManager.castVote(approve, usePower), '投票失败');
     },
 
     submitMissionCard(success) {
@@ -875,6 +884,7 @@ window.onGameChange = (game) => {
         UI.nightCardGameId = game.gameId;
         UI.nightCardRevealed = false;
         App.assassinDraftTarget = null;
+        App.powerVoteArmed = false;
     }
 
     App.abortOrphanedGameIfNeeded(game);
@@ -892,6 +902,7 @@ window.onGameChange = (game) => {
     if (previousPhase && previousPhase !== game.phase) {
         App.collapseRolePanel();
         if (game.phase !== 'assassin') App.assassinDraftTarget = null;
+        if (game.phase !== 'vote') App.powerVoteArmed = false;
     }
 
     if (!['captainChoice', 'selectTeam', 'selectExile'].includes(game.phase)) {
@@ -1143,12 +1154,15 @@ window.onGameChange = (game) => {
             `);
 
             if (canVote) {
+                const canPower = GameManager.canUsePowerVote(game);
+                if (!canPower) App.powerVoteArmed = false;
                 UI.renderDockActions(`
+                    ${canPower ? `<button id="power-vote-toggle" type="button" class="btn btn-dock-sub power-vote-btn ${App.powerVoteArmed ? 'is-armed' : ''}" onclick="App.togglePowerVote()" title="整局一次：使本轮你的投票计为 2 票"><span>⚡×2</span></button>` : ''}
                     <button id="vote-approve" type="button" class="btn btn-approve" onclick="App.castVote(true)">
-                        <span>👍 赞成</span>
+                        <span>👍 赞成${App.powerVoteArmed ? '×2' : ''}</span>
                     </button>
                     <button id="vote-reject" type="button" class="btn btn-reject" onclick="App.castVote(false)">
-                        <span>👎 反对</span>
+                        <span>👎 反对${App.powerVoteArmed ? '×2' : ''}</span>
                     </button>
                 `);
             } else {
@@ -1167,6 +1181,7 @@ window.onGameChange = (game) => {
                     <h3 class="stage-title ${game.voteResultApproved ? 'text-approve' : 'text-reject'}">
                         ${game.voteResultApproved ? '✅ 提案通过' : '❌ 提案否决'} (${game.voteResultApproves} : ${game.voteResultRejects})
                     </h3>
+                    ${game.voteResultHasPower ? '<p class="stage-notice">⚡ 本轮出现双倍权重票</p>' : ''}
                     <p class="stage-sub">各座位右上角已亮出真实票型</p>
                     <p class="stage-meta"><strong id="vote-countdown-num">5</strong> 秒后自动继续</p>
                 </div>

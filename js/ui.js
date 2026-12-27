@@ -293,12 +293,21 @@ const UI = {
     buildPrivateIntelLines(nightInfo, playerNames, game = GameManager.gameData) {
         const lines = [];
         for (const item of nightInfo || []) {
-            const names = (item.players || [])
-                .map((playerId) => this.escapeHTML(this.seatLabel(playerId, GameManager.players, game)))
-                .join('、');
-            lines.push(`<div class="intel-chip-row"><strong>${this.escapeHTML(item.label)}：</strong><span>${names}</span></div>`);
+            const detail = item.text
+                ? this.escapeHTML(item.text)
+                : (item.players || [])
+                    .map((playerId) => this.escapeHTML(this.seatLabel(playerId, GameManager.players, game)))
+                    .join('、');
+            lines.push(`<div class="intel-chip-row"><strong>${this.escapeHTML(item.label)}：</strong><span>${detail}</span></div>`);
         }
-        const expansion = game && GameManager.privateGameId === game.gameId ? GameManager.privateExpansion : null;
+        const isCurrentPrivate = game && GameManager.privateGameId === game.gameId;
+        const expansion = isCurrentPrivate ? GameManager.privateExpansion : null;
+        if (isCurrentPrivate && ['marshal', 'agitator'].includes(GameManager.privateRoleId)) {
+            lines.push(`<div class="intel-chip-row"><strong>⚡ 双倍权重票：</strong><span>${GameManager.privatePowerVoteUsed ? '本局已使用' : '可用（投票前在底栏点亮 ⚡×2）'}</span></div>`);
+        }
+        if (isCurrentPrivate && GameManager.privateRoleId === 'trickster') {
+            lines.push(`<div class="intel-chip-row"><strong>🎭 无痕诡计牌：</strong><span>${GameManager.privateTricksterUsed ? '首张无痕破坏已触发' : '待触发（首张失败牌免疫查验）'}</span></div>`);
+        }
         if (expansion?.bountyTargets?.length) {
             const names = expansion.bountyTargets.map((id) => this.escapeHTML(this.seatLabel(id, GameManager.players, game))).join('、');
             lines.push(`<div class="intel-chip-row"><strong>🎯 悬赏目标：</strong><span>${names}</span></div>`);

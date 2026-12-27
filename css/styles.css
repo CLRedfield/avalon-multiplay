@@ -1857,6 +1857,22 @@ button {
     padding: 0 12px;
 }
 
+.dock-actions .power-vote-btn {
+    padding: 0 10px;
+    border-color: #FCD34D;
+    background: #FFFBEB;
+    color: #B45309;
+    font-size: 0.8rem;
+    font-weight: 800;
+}
+
+.dock-actions .power-vote-btn.is-armed {
+    background: linear-gradient(180deg, #FBBF24 0%, #D97706 100%);
+    border-color: #B45309;
+    color: #FFFFFF;
+    box-shadow: 0 3px 10px rgba(217, 119, 6, 0.3);
+}
+
 .dock-status-text {
     font-size: 0.77rem;
     font-weight: 700;

@@ -12,6 +12,8 @@ const GameManager = {
     privateGameId: null,
     privateNeutralFailUsed: false,
     privateNeutralFailCount: 0,
+    privatePowerVoteUsed: false,
+    privateTricksterUsed: false,
     lastPrivateInquisitorResult: null,
     selectionDraft: null,
 
@@ -267,8 +269,21 @@ const GameManager = {
         return this._confirmSelection('selectExile', 'confirmExile');
     },
 
-    castVote(approve) {
+    canUsePowerVote(game = this.gameData) {
+        const myRole = this.getMyRole(game);
+        if (!['marshal', 'agitator'].includes(myRole?.id)) return false;
+        if (this.privatePowerVoteUsed) return false;
+        if (game?.phase !== 'vote') return false;
+        if (!this.getActivePlayerIds(game).includes(RoomManager.playerId)) return false;
+        if (game?.votes?.[RoomManager.playerId] !== undefined) return false;
+        return true;
+    },
+
+    castVote(approve, usePower = false) {
         if (typeof database !== 'undefined' && database.sendAction) {
+            if (usePower) {
+                return database.sendAction('castVote', { approve: !!approve, usePower: true }, { sealToHost: true });
+            }
             return database.sendAction('castVote', { approve: !!approve });
         }
         return RoomManager.roomRef.child('game').transaction((game) => {
@@ -635,11 +650,15 @@ const GameManager = {
                     const allActiveVoted = activePlayerIds.length > 0
                         && activePlayerIds.every((playerId) => nextGame.votes?.[playerId] !== undefined);
                     if (allActiveVoted) {
-                        const approves = activePlayerIds.filter((playerId) => nextGame.votes[playerId] === true).length;
+                        const weightOf = (pid) => secrets.currentVoteWeights?.[pid] || 1;
+                        const approves = activePlayerIds.reduce((sum, pid) => sum + (nextGame.votes[pid] === true ? weightOf(pid) : 0), 0);
+                        const rejects = activePlayerIds.reduce((sum, pid) => sum + (nextGame.votes[pid] === false ? weightOf(pid) : 0), 0);
+                        const totalWeight = approves + rejects;
                         nextGame.phase = 'voteResult';
-                        nextGame.voteResultApproved = approves >= this.approvalThreshold(nextGame, activePlayerIds.length);
+                        nextGame.voteResultApproved = approves >= this.approvalThreshold(nextGame, totalWeight);
                         nextGame.voteResultApproves = approves;
-                        nextGame.voteResultRejects = activePlayerIds.length - approves;
+                        nextGame.voteResultRejects = rejects;
+                        nextGame.voteResultHasPower = totalWeight > activePlayerIds.length;
                     }
                 }
 
@@ -720,6 +739,8 @@ const GameManager = {
                 if (constraintError) return { error: constraintError };
                 nextGame.selectedTeam = nextGame.playerOrder.filter((playerId) => team.includes(playerId));
                 this.logPublic(nextGame, { type: 'proposal', captainId, team: [...nextGame.selectedTeam] });
+                secrets.currentVoteWeights = {};
+                delete nextGame.voteResultHasPower;
                 nextGame.phase = 'vote';
                 nextGame.votes = {};
                 nextGame.voteType = 'mission';
@@ -736,6 +757,8 @@ const GameManager = {
                 }
                 nextGame.exileTarget = payload.targetPlayerId;
                 this.logPublic(nextGame, { type: 'proposal', captainId, target: payload.targetPlayerId });
+                secrets.currentVoteWeights = {};
+                delete nextGame.voteResultHasPower;
                 nextGame.phase = 'vote';
                 nextGame.votes = {};
                 nextGame.voteType = 'exile';
@@ -743,14 +766,44 @@ const GameManager = {
                 if (nextGame.phase !== 'vote' || !activePlayerIds.includes(senderPlayerId)) return { error: '当前不能投票' };
                 nextGame.votes = nextGame.votes || {};
                 if (nextGame.votes[senderPlayerId] !== undefined) return { error: '你已经投过票' };
+                if (payload?.usePower) {
+                    const voterRole = roles[senderPlayerId];
+                    secrets.powerVoteUsed = secrets.powerVoteUsed || {};
+                    if (!['marshal', 'agitator'].includes(voterRole) || secrets.powerVoteUsed[senderPlayerId]) {
+                        return { error: '当前不能发动双倍票' };
+                    }
+                    secrets.powerVoteUsed[senderPlayerId] = nextGame.currentMission + 1;
+                    secrets.currentVoteWeights = secrets.currentVoteWeights || {};
+                    secrets.currentVoteWeights[senderPlayerId] = 2;
+                    if (secrets.expansion?.log) {
+                        secrets.expansion.log.push({
+                            playerId: senderPlayerId,
+                            role: voterRole,
+                            mission: nextGame.currentMission + 1,
+                            kind: 'powerVote',
+                            approve: !!payload.approve
+                        });
+                    }
+                    if (secrets.privateStates?.[senderPlayerId]) {
+                        secrets.privateStates[senderPlayerId].powerVoteUsed = true;
+                        privateMessages.push({
+                            playerId: senderPlayerId,
+                            value: JSON.parse(JSON.stringify(secrets.privateStates[senderPlayerId]))
+                        });
+                    }
+                }
                 nextGame.votes[senderPlayerId] = !!payload.approve;
                 const votedCount = activePlayerIds.filter((playerId) => nextGame.votes[playerId] !== undefined).length;
                 if (votedCount >= activePlayerIds.length) {
-                    const approves = activePlayerIds.filter((playerId) => nextGame.votes[playerId] === true).length;
+                    const weightOf = (pid) => secrets.currentVoteWeights?.[pid] || 1;
+                    const approves = activePlayerIds.reduce((sum, pid) => sum + (nextGame.votes[pid] === true ? weightOf(pid) : 0), 0);
+                    const rejects = activePlayerIds.reduce((sum, pid) => sum + (nextGame.votes[pid] === false ? weightOf(pid) : 0), 0);
+                    const totalWeight = approves + rejects;
                     nextGame.phase = 'voteResult';
-                    nextGame.voteResultApproved = approves >= this.approvalThreshold(nextGame, activePlayerIds.length);
+                    nextGame.voteResultApproved = approves >= this.approvalThreshold(nextGame, totalWeight);
                     nextGame.voteResultApproves = approves;
-                    nextGame.voteResultRejects = activePlayerIds.length - approves;
+                    nextGame.voteResultRejects = rejects;
+                    nextGame.voteResultHasPower = totalWeight > activePlayerIds.length;
                 }
             } else if (action === 'proceedVoteResult') {
                 if (senderPlayerId !== room.host || nextGame.phase !== 'voteResult') return { error: '只有房主可以推进投票结果' };
@@ -816,6 +869,20 @@ const GameManager = {
                 if (!success && !canFail) return { error: '你的角色不能提交失败牌' };
 
                 secrets.missionCards[senderPlayerId] = success;
+                if (!success && role?.id === 'trickster') {
+                    secrets.tricksterMaskedMission = secrets.tricksterMaskedMission || {};
+                    if (secrets.tricksterMaskedMission[senderPlayerId] === undefined) {
+                        secrets.tricksterMaskedMission[senderPlayerId] = nextGame.currentMission;
+                        const privateState = secrets.privateStates?.[senderPlayerId];
+                        if (privateState) {
+                            privateState.tricksterUsed = true;
+                            privateMessages.push({
+                                playerId: senderPlayerId,
+                                value: { ...privateState }
+                            });
+                        }
+                    }
+                }
                 if (!success && role?.team === 'neutral' && Number.isFinite(failLimit) && failLimit > 0) {
                     const nextUsed = usedFails + 1;
                     secrets.neutralFailUsage[senderPlayerId] = nextUsed;
@@ -878,8 +945,9 @@ const GameManager = {
                 if (lastMission === null || targetPlayerId === senderPlayerId || !eligibleTargets.includes(targetPlayerId)) {
                     return { error: '该玩家不是上一轮可查看的任务队员' };
                 }
-                const vote = secrets.missionHistory?.[targetPlayerId]?.[lastMission];
-                if (vote === undefined) return { error: '没有找到该玩家的任务记录' };
+                const rawVote = secrets.missionHistory?.[targetPlayerId]?.[lastMission];
+                if (rawVote === undefined) return { error: '没有找到该玩家的任务记录' };
+                const vote = secrets.tricksterMaskedMission?.[targetPlayerId] === lastMission ? true : rawVote;
 
                 privateMessages.push({
                     playerId: senderPlayerId,
@@ -937,6 +1005,8 @@ if (typeof database !== 'undefined') {
                 : (message.neutralFailUsed ? 1 : 0);
             GameManager.privateExpansion = message.expansion || null;
             GameManager.privateInquisitorUsed = !!message.inquisitorUsed;
+            GameManager.privatePowerVoteUsed = !!message.powerVoteUsed;
+            GameManager.privateTricksterUsed = !!message.tricksterUsed;
             if (GameManager.gameData && window.onGameChange) window.onGameChange(GameManager.gameData);
         }
 

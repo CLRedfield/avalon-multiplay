@@ -70,16 +70,18 @@ const GameConfig = {
             config.eventRounds = [true, true, true, true, true];
             if (id === 'randomGods') {
                 const { good, evil } = this.factionTargets(n, false);
-                const goodRandomSlots = n <= 6 ? 1 : n <= 9 ? 2 : 3;
-                const evilRandomSlots = n <= 7 ? 1 : 2;
+                const goodRandomSlots = n === 5 ? 1 : n <= 8 ? 2 : 3;
+                const evilRandomSlots = n <= 6 ? 1 : 2;
                 config.roleCounts.merlin = 1;
                 config.roleCounts.assassin = 1;
-                config.goodPool = ['percival', 'inquisitor', 'witness', 'spy'];
+                config.goodPool = ['percival', 'knight', 'astrologer', 'inquisitor', 'witness', 'spy', 'marshal'];
                 config.goodSlots = goodRandomSlots;
-                config.roleCounts.loyal = good - 1 - goodRandomSlots;
+                if (good - 1 - goodRandomSlots > 0) {
+                    config.roleCounts.loyal = good - 1 - goodRandomSlots;
+                }
                 config.evilPool = n <= 6
-                    ? ['morgana', 'hermit', 'illusionist']
-                    : ['morgana', 'hermit', 'oberon', 'illusionist'];
+                    ? ['morgana', 'illusionist', 'hermit', 'witchhunter', 'trickster', 'agitator']
+                    : ['morgana', 'illusionist', 'hermit', 'oberon', 'witchhunter', 'trickster', 'agitator'];
                 config.evilSlots = evilRandomSlots;
                 if (evil - 1 - evilRandomSlots > 0) {
                     config.roleCounts.minion = evil - 1 - evilRandomSlots;
@@ -95,17 +97,17 @@ const GameConfig = {
             } else if (id === 'party') {
                 const { good, evil } = this.factionTargets(n, true);
                 const goodRandomSlots = n === 5 ? 1 : n <= 8 ? 2 : 3;
-                const evilRandomSlots = n <= 8 ? 1 : 2;
+                const evilRandomSlots = n <= 7 ? 1 : 2;
                 config.roleCounts.merlin = 1;
                 config.roleCounts.assassin = 1;
-                config.goodPool = ['percival', 'inquisitor', 'witness', 'spy', 'oathkeeper'];
+                config.goodPool = ['percival', 'knight', 'astrologer', 'inquisitor', 'witness', 'spy', 'marshal', 'oathkeeper'];
                 config.goodSlots = Math.min(goodRandomSlots, good - 1);
                 if (good - 1 - config.goodSlots > 0) {
                     config.roleCounts.loyal = good - 1 - config.goodSlots;
                 }
                 config.evilPool = n <= 6
-                    ? ['morgana', 'hermit', 'illusionist', 'blackguard']
-                    : ['morgana', 'hermit', 'oberon', 'illusionist', 'blackguard'];
+                    ? ['morgana', 'illusionist', 'hermit', 'witchhunter', 'trickster', 'agitator', 'blackguard']
+                    : ['morgana', 'illusionist', 'hermit', 'oberon', 'witchhunter', 'trickster', 'agitator', 'blackguard'];
                 config.evilSlots = Math.min(evilRandomSlots, evil - 1);
                 if (evil - 1 - config.evilSlots > 0) {
                     config.roleCounts.minion = evil - 1 - config.evilSlots;
@@ -228,9 +230,9 @@ const GameConfig = {
         }
         const goodSlots = config.goodSlots ?? 0;
         const goodPool = config.goodPool ?? [];
-        if (!Number.isInteger(goodSlots) || goodSlots < 0 || goodSlots > 8) errors.push('好人随机神职席位无效');
+        if (!Number.isInteger(goodSlots) || goodSlots < 0 || goodSlots > 10) errors.push('好人随机神职席位无效');
         else { total += goodSlots; good += goodSlots; }
-        if (!Array.isArray(goodPool) || goodPool.length > 8 || new Set(goodPool).size !== goodPool.length
+        if (!Array.isArray(goodPool) || goodPool.length > 10 || new Set(goodPool).size !== goodPool.length
             || goodPool.some((id) => id === 'loyal' || this.role(id)?.team !== 'good')) {
             errors.push('好人随机神职池无效');
         } else {
@@ -240,9 +242,9 @@ const GameConfig = {
 
         const evilSlots = config.evilSlots ?? 0;
         const evilPool = config.evilPool ?? [];
-        if (!Number.isInteger(evilSlots) || evilSlots < 0 || evilSlots > 8) errors.push('坏人随机神职席位无效');
+        if (!Number.isInteger(evilSlots) || evilSlots < 0 || evilSlots > 10) errors.push('坏人随机神职席位无效');
         else { total += evilSlots; evil += evilSlots; }
-        if (!Array.isArray(evilPool) || evilPool.length > 8 || new Set(evilPool).size !== evilPool.length
+        if (!Array.isArray(evilPool) || evilPool.length > 10 || new Set(evilPool).size !== evilPool.length
             || evilPool.some((id) => id === 'minion' || this.role(id)?.team !== 'evil')) {
             errors.push('坏人随机神职池无效');
         } else {
@@ -319,13 +321,76 @@ const GameConfig = {
         if (errors.length) throw new Error(errors.join('；'));
         return { ...config, version: this.version, templateId: template.id, templateName: template.name };
     },
+    _combinations(items, k) {
+        if (k <= 0) return [[]];
+        if (!Array.isArray(items) || k > items.length) return [];
+        const out = [];
+        const walk = (start, acc) => {
+            if (acc.length === k) { out.push(acc); return; }
+            for (let i = start; i <= items.length - (k - acc.length); i++) {
+                walk(i + 1, [...acc, items[i]]);
+            }
+        };
+        walk(0, []);
+        return out;
+    },
     assign(playerIds, config) {
         const errors = this.validate(config, playerIds.length);
         if (errors.length) throw new Error(errors.join('；'));
-        const roles = Object.entries(config.roleCounts).flatMap(([id, count]) => Array(count).fill(id));
-        roles.push(...shuffleList(config.goodPool || []).slice(0, config.goodSlots || 0));
-        roles.push(...shuffleList(config.evilPool || []).slice(0, config.evilSlots || 0));
-        roles.push(...shuffleList(config.neutralPool || []).slice(0, config.neutralSlots || 0));
+        const fixedRoles = Object.entries(config.roleCounts).flatMap(([id, count]) => Array(count).fill(id));
+        const goodCombos = this._combinations(config.goodPool || [], config.goodSlots || 0);
+        const evilCombos = this._combinations(config.evilPool || [], config.evilSlots || 0);
+
+        const allPairs = [];
+        for (const g of goodCombos) {
+            for (const e of evilCombos) {
+                allPairs.push([g, e]);
+            }
+        }
+
+        // Constraint 1 (Hard): Percival must NEVER appear without at least one disguiser (Morgana or Illusionist) when Merlin is on the board.
+        const satisfiesPercivalRule = ([g, e]) => {
+            const hasMerlin = fixedRoles.includes('merlin') || g.includes('merlin');
+            const hasPercival = fixedRoles.includes('percival') || g.includes('percival');
+            const hasDisguiser = fixedRoles.includes('morgana') || fixedRoles.includes('illusionist')
+                || e.includes('morgana') || e.includes('illusionist');
+            return !(hasMerlin && hasPercival && !hasDisguiser);
+        };
+
+        // Constraint 2 (Anti-Overlap): Prevent canceling/duplicate role pairs in random draws (double card-checkers, double shields, double 2x-voters).
+        const satisfiesAntiOverlap = ([g, e]) => {
+            const set = new Set([...fixedRoles, ...g, ...e]);
+            if (set.has('inquisitor') && set.has('witness')) return false;
+            if (set.has('oathkeeper') && set.has('blackguard')) return false;
+            if (set.has('marshal') && set.has('agitator')) return false;
+            return true;
+        };
+
+        const tier1 = allPairs.filter((pair) => satisfiesPercivalRule(pair) && satisfiesAntiOverlap(pair));
+        const tier2 = tier1.length ? tier1 : allPairs.filter(satisfiesPercivalRule);
+        const pool = tier2.length ? tier2 : allPairs;
+
+        // Two-stage marginal-preserving sampling: pick Good draw uniformly among feasible Good draws first,
+        // then pick Evil draw uniformly among compatible Evil draws so expanding Evil gods never starves Percival's spawn rate.
+        const byGoodKey = new Map();
+        for (const [g, e] of pool) {
+            const key = g.join(',');
+            if (!byGoodKey.has(key)) byGoodKey.set(key, { g, evilOptions: [] });
+            byGoodKey.get(key).evilOptions.push(e);
+        }
+        const goodBuckets = [...byGoodKey.values()];
+        const chosenBucket = goodBuckets[Math.floor(Math.random() * goodBuckets.length)];
+        const pickedGood = chosenBucket ? chosenBucket.g : [];
+        const pickedEvil = chosenBucket
+            ? chosenBucket.evilOptions[Math.floor(Math.random() * chosenBucket.evilOptions.length)]
+            : [];
+
+        const roles = [
+            ...fixedRoles,
+            ...pickedGood,
+            ...pickedEvil,
+            ...shuffleList(config.neutralPool || []).slice(0, config.neutralSlots || 0)
+        ];
         const shuffled = shuffleList(roles);
         return Object.fromEntries(playerIds.map((id, index) => [id, this.role(shuffled[index])]));
     },

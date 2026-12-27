@@ -12,8 +12,8 @@ const Workshop = {
     clock: null,
     _lastEventRevealKey: null,
 
-    GOOD_SPECIAL_IDS: ['merlin', 'percival', 'inquisitor', 'witness', 'spy', 'oathkeeper'],
-    EVIL_SPECIAL_IDS: ['assassin', 'morgana', 'hermit', 'oberon', 'illusionist', 'blackguard'],
+    GOOD_SPECIAL_IDS: ['merlin', 'percival', 'knight', 'astrologer', 'inquisitor', 'witness', 'spy', 'marshal', 'oathkeeper'],
+    EVIL_SPECIAL_IDS: ['assassin', 'morgana', 'illusionist', 'hermit', 'witchhunter', 'trickster', 'agitator', 'oberon', 'blackguard'],
     NEUTRAL_IDS: ['scapegoat', 'gambler', 'bountyhunter', 'armsdealer', 'cultist'],
 
     e(value) { return UI.escapeHTML(value); },
@@ -141,6 +141,18 @@ const Workshop = {
 
         delete v.roleCounts.minion;
         const fixedEvil = this.EVIL_SPECIAL_IDS.filter((id) => (v.roleCounts[id] || 0) > 0);
+        // Ensure fixed Percival + Merlin always has at least one possible disguiser so Percival never auto-solves Merlin
+        const percivalFixed = (v.roleCounts.percival || 0) > 0 && (v.roleCounts.merlin || 0) > 0;
+        const hasAnyDisguiser = fixedEvil.includes('morgana') || fixedEvil.includes('illusionist')
+            || (v.evilPool || []).includes('morgana') || (v.evilPool || []).includes('illusionist');
+        if (percivalFixed && !hasAnyDisguiser) {
+            if (fixedEvil.length < evilTarget && (!v.evilPool || v.evilPool.length === 0)) {
+                v.roleCounts.morgana = 1;
+                fixedEvil.push('morgana');
+            } else {
+                v.evilPool = [...(v.evilPool || []), 'morgana'];
+            }
+        }
         while (fixedEvil.length > evilTarget) {
             const idx = fixedEvil.findLastIndex((id) => id !== 'assassin' && id !== options.preferKeepId);
             const demoted = fixedEvil.splice(idx >= 0 ? idx : fixedEvil.length - 1, 1)[0];
@@ -647,9 +659,7 @@ const Workshop = {
         }
         const role = GameManager.getMyRole(game);
         const id = RoomManager.playerId;
-        const eligibleTargets = role?.id === 'witness'
-            ? (game.missionTeamHistory?.[game.currentMission - 1] || []).filter((pid) => pid !== id)
-            : GameManager.remainingPlayerIds(game).filter((pid) => pid !== id);
+        const eligibleTargets = GameManager.remainingPlayerIds(game).filter((pid) => pid !== id);
         this.skillTargets = this.skillTargets.filter((pid) => eligibleTargets.includes(pid));
         return { role, eligibleTargets };
     },
@@ -704,7 +714,7 @@ const Workshop = {
         } else if (canUse) {
             const pickedText = this.skillTargets.length ? this.names(this.skillTargets) : `请点左右座位选 ${count} 人`;
             bodyHTML = `
-                <p class="stage-sub"><strong>${role.icon} ${this.e(role.name)}</strong>：${role.id === 'witness' ? '请点选上一轮 2 名其他队员' : `请点选 ${count} 名其他在场座位`}</p>
+                <p class="stage-sub"><strong>${role.icon} ${this.e(role.name)}</strong>：${role.id === 'witness' ? '请任选 2 名其他在场座位（排查至今是否出过失败牌）' : `请点选 ${count} 名其他在场座位`}</p>
                 <div class="stage-pill-box">${this.e(pickedText)}</div>
             `;
         } else {
@@ -784,7 +794,7 @@ const Workshop = {
     resultText(result) {
         const names = this.names(result.targets);
         if (result.kind === 'spy') return `${names}：${result.sameTeam ? '同一阵营' : '不同阵营'}`;
-        if (result.kind === 'witness') return `第 ${result.mission} 轮，${names}：${result.hasFail ? '至少一人出了失败牌' : '均出成功牌'}`;
+        if (result.kind === 'witness') return `截至第 ${result.mission} 轮，${names}：${result.hasFail ? '至少一人打过失败牌' : '均未查出失败牌'}`;
         return `第 ${result.mission} 轮，已保护 ${names}（本轮结束到期）`;
     },
 
@@ -896,7 +906,7 @@ const Workshop = {
             title.textContent = '我的秘密情报';
             const state = game && this.skillState(game);
             const info = GameManager.privateGameId === game?.gameId ? GameManager.privateNightInfo : [];
-            root.innerHTML = `<p class="hint">仅你可见，身边有人时注意防窥。</p>${info.map((item) => `<article class="catalog-entry"><h4>${this.e(item.label)}</h4><p>${this.e(this.names(item.players))}</p></article>`).join('')}
+            root.innerHTML = `<p class="hint">仅你可见，身边有人时注意防窥。</p>${info.map((item) => `<article class="catalog-entry"><h4>${this.e(item.label)}</h4><p>${this.e(item.text || this.names(item.players))}</p></article>`).join('')}
                 ${state?.predictions ? `<p class="intel-line">🎲 前三轮预测：${state.predictions.map((v) => v ? '成功' : '失败').join(' / ')}</p>` : ''}
                 ${state?.bountyTargets ? `<p class="intel-line">🎯 悬赏目标：${this.e(this.names(state.bountyTargets))}</p>` : ''}
                 ${(state?.results || []).map((result) => `<p class="intel-line">✨ ${this.e(this.resultText(result))}</p>`).join('')}
@@ -927,11 +937,24 @@ const Workshop = {
         let html = `<p class="hint">${game.phase === 'ended' ? this.e(game.winReason || '') : '进行中仅展示公共记录；真实身份、出牌与秘密技能在终局后完整公开。'}</p><ol class="game-timeline">${lines.join('') || '<li>暂无公共记录。</li>'}</ol>`;
         if (game.phase === 'ended' && game.winners !== 'aborted' && game.revealedDetails) {
             const details = game.revealedDetails;
-            html += `<section class="reference-section"><h3>真实身份与任务牌</h3><div class="table-scroll"><table class="replay-table"><thead><tr><th>玩家 / 身份</th>${[1, 2, 3, 4, 5].map((n) => `<th>第 ${n} 轮</th>`).join('')}</tr></thead><tbody>${game.playerOrder.map((id) => `<tr><th>${this.e(this.name(id))}<small>${this.e(GameConfig.role(game.revealedRoles?.[id])?.name || '未知')}</small></th>${[0, 1, 2, 3, 4].map((i) => `<td>${details.missionHistory[id]?.[i] === true ? '成功' : details.missionHistory[id]?.[i] === false ? '失败' : '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
-                <section class="reference-section"><h3>技能与秘密目标</h3>${details.skills.map((entry) => `<p class="intel-line">${this.e(this.name(entry.playerId))}：${this.e(entry.result ? this.resultText(entry.result) : '修改前三轮预测')}</p>`).join('')}
+            const cellLabel = (id, i) => {
+                const val = details.missionHistory[id]?.[i];
+                if (val === true) return '成功';
+                if (val === false) return details.tricksterMaskedMission?.[id] === i ? '失败(诡计)' : '失败';
+                return '—';
+            };
+            const skillLine = (entry) => {
+                if (entry.kind === 'powerVote') {
+                    return `第 ${entry.mission} 轮发动双倍权重票（投${entry.approve ? '赞成' : '反对'}）`;
+                }
+                return entry.result ? this.resultText(entry.result) : '修改前三轮预测';
+            };
+            html += `<section class="reference-section"><h3>真实身份与任务牌</h3><div class="table-scroll"><table class="replay-table"><thead><tr><th>玩家 / 身份</th>${[1, 2, 3, 4, 5].map((n) => `<th>第 ${n} 轮</th>`).join('')}</tr></thead><tbody>${game.playerOrder.map((id) => `<tr><th>${this.e(this.name(id))}<small>${this.e(GameConfig.role(game.revealedRoles?.[id])?.name || '未知')}</small></th>${[0, 1, 2, 3, 4].map((i) => `<td>${cellLabel(id, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></section>
+                <section class="reference-section"><h3>技能与秘密目标</h3>${details.skills.map((entry) => `<p class="intel-line">${this.e(this.name(entry.playerId))}：${this.e(skillLine(entry))}</p>`).join('')}
+                ${Object.entries(details.alibis || {}).map(([id, rId]) => `<p class="intel-line">🎭 ${this.e(this.name(id))} 获知未出场假跳神职：${this.e(GameConfig.role(rId)?.name || rId)}</p>`).join('')}
                 ${Object.entries(details.predictions).map(([id, values]) => `<p class="intel-line">${this.e(this.name(id))} 预测：${values.map((v) => v ? '成功' : '失败').join(' / ')}</p>`).join('')}
                 ${Object.entries(details.bountyTargets).map(([id, targets]) => `<p class="intel-line">${this.e(this.name(id))} 的赏金目标：${this.e(this.names(targets))}</p>`).join('')}
-                ${Object.entries(details.inquisitorResults || {}).map(([id, result]) => `<p class="intel-line">${this.e(this.name(id))} 查验：${this.e(result.player)} 在第 ${result.mission} 轮提交 ${['Fail', '失败', false].includes(result.vote) ? '失败' : '成功'}牌</p>`).join('')}</section>`;
+                ${Object.entries(details.inquisitorResults || {}).map(([id, result]) => `<p class="intel-line">${this.e(this.name(id))} 查验：${this.e(result.player)} 在第 ${result.mission} 轮显示为 ${['Fail', '失败', false].includes(result.vote) ? '失败' : '成功'}牌</p>`).join('')}</section>`;
         } else if (game.phase === 'ended') html += '<p>对局中止，未公开缺失的秘密记录。</p>';
         return html;
     }

@@ -199,6 +199,8 @@
             GameManager.privateRoleId = null;
             GameManager.privateNightInfo = [];
             GameManager.privateExpansion = null;
+            GameManager.privatePowerVoteUsed = false;
+            GameManager.privateTricksterUsed = false;
         }
         sync();
     }
@@ -538,7 +540,7 @@
                     missionHistory: { p0: { 0: true }, p1: { 0: true, 1: true }, p2: { 0: false, 1: false }, p3: { 1: true } },
                     privateStates: {}
                 };
-                GameManager.createExpansionSecrets(secrets, ids);
+                const nightCtx = GameManager.createExpansionSecrets(secrets, ids, rules);
                 GameManager.players = room.players;
                 const roleAssignments = Object.fromEntries(Object.entries(roles).map(([id, r]) => [id, GameConfig.role(r)]));
                 for (const id of ids) {
@@ -546,7 +548,9 @@
                         type: 'role',
                         gameId: room.game.gameId,
                         roleId: roles[id],
-                        nightInfo: getNightInfo(roleAssignments[id], roleAssignments, id),
+                        nightInfo: getNightInfo(roleAssignments[id], roleAssignments, id, nightCtx),
+                        powerVoteUsed: false,
+                        tricksterUsed: false,
                         expansion: GameManager.expansionForPlayer(secrets, id)
                     };
                 }
