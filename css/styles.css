@@ -2081,3 +2081,26 @@ button {
     flex-direction: column;
     gap: 8px;
 }
+
+.lobby-network {
+    margin: 0 8px 10px;
+    min-height: 22px;
+    color: var(--text-secondary);
+}
+
+.lobby-network > span:nth-child(2) {
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+.resume-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 10px;
+}
+
+.broker-status[data-state="waiting"] .broker-status-dot,
+.broker-status[data-state="syncing"] .broker-status-dot {
+    background: var(--amber-color);
+}

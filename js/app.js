@@ -15,6 +15,8 @@ const App = {
     _autoMissionChoiceKey: null,
     roomActionPending: false,
     sessionRestorePending: true,
+    invite: null,
+    privateSyncTimer: null,
     orphanedGameAbortPending: false,
     pendingActions: new Set(),
 
@@ -26,11 +28,7 @@ const App = {
         Workshop.init();
         UI.renderRuleSummaries();
         UI.showView('home');
-        this.setHomeActionsBusy(true);
-        this.restoreSession().finally(() => {
-            this.sessionRestorePending = false;
-            this.setHomeActionsBusy(false);
-        });
+        this.restoreSession();
     },
 
     restoreSavedNickname() {
@@ -50,15 +48,11 @@ const App = {
     applyInviteFromUrl() {
         try {
             const params = new URLSearchParams(window.location.search);
-            const roomParam = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+            const roomParam = (params.get('room') || '').trim().toUpperCase();
             const brokerParam = params.get('broker');
-            if (brokerParam && MQTTBrokerConfig.alternatives.includes(brokerParam)) {
-                const selected = MQTTBrokerConfig.setSelectedBroker(brokerParam);
-                const select = document.getElementById('broker-select');
-                if (select) select.value = selected;
-                this.updateBrokerSummaryLabel(selected);
-            }
-            if (roomParam.length === 4) {
+            if (/^[A-Z0-9]{4}$/.test(roomParam)) {
+                const broker = MQTTBrokerConfig.alternatives.includes(brokerParam) ? brokerParam : null;
+                this.invite = { code: roomParam, broker };
                 const codeInput = document.getElementById('room-code');
                 const joinBtn = document.getElementById('join-room-btn');
                 const inviteBanner = document.getElementById('invite-banner');
@@ -71,20 +65,29 @@ const App = {
                 }
                 if (inviteBanner && inviteText) {
                     inviteBanner.hidden = false;
-                    inviteText.textContent = `📩 已自动填入房间 ${roomParam} 并对齐节点，确认昵称后点「加入」即可`;
+                    inviteText.textContent = `📩 好友邀请你加入房间 ${roomParam}，确认昵称后点「加入」即可`;
                 }
             }
         } catch (_) { /* Ignore */ }
     },
 
     clearInviteQueryFromUrl() {
+        this.invite = null;
+        const banner = document.getElementById('invite-banner');
+        if (banner) banner.hidden = true;
+        const joinBtn = document.getElementById('join-room-btn');
+        if (joinBtn) {
+            joinBtn.classList.remove('btn-primary');
+            joinBtn.classList.add('btn-secondary');
+            joinBtn.querySelector('span').textContent = '加入房间';
+        }
         try {
             if (!window.location.search) return;
-            const cleanUrl = window.location.pathname + window.location.hash;
-            window.history.replaceState(null, '', cleanUrl);
-            const inviteBanner = document.getElementById('invite-banner');
-            if (inviteBanner) inviteBanner.hidden = true;
-        } catch (_) { /* Ignore */ }
+            const url = new URL(window.location.href);
+            url.searchParams.delete('room');
+            url.searchParams.delete('broker');
+            window.history.replaceState(null, '', url);
+        } catch (_) { /* Sandboxed previews may disallow replaceState. */ }
     },
 
     updateBrokerSummaryLabel(brokerUrl = MQTTBrokerConfig.getSelectedBroker()) {
@@ -101,6 +104,10 @@ const App = {
         if (createButton) createButton.disabled = isBusy;
         if (joinButton) joinButton.disabled = isBusy;
         if (brokerSelect) brokerSelect.disabled = isBusy;
+        for (const id of ['player-name', 'room-code', 'resume-btn', 'forget-btn']) {
+            const el = document.getElementById(id);
+            if (el) el.disabled = isBusy;
+        }
     },
 
     async runGameAction(action, failureLabel = '操作失败') {
@@ -145,7 +152,15 @@ const App = {
     },
 
     bindEvents() {
-        document.getElementById('reconnect-btn')?.addEventListener('click', () => database.reconnectNow());
+        for (const id of ['reconnect-btn', 'lobby-reconnect']) {
+            document.getElementById(id)?.addEventListener('click', () => database.reconnectNow());
+        }
+        document.getElementById('resume-btn')?.addEventListener('click', () => this.restoreSession());
+        document.getElementById('forget-btn')?.addEventListener('click', () => {
+            RoomManager._clearSession(this.failedSessionId);
+            document.getElementById('resume-actions').hidden = true;
+            UI.updateBrokerStatus('idle', '已取消自动恢复，可以创建或加入房间');
+        });
         document.getElementById('room-code-pill')?.addEventListener('click', () => this.copyRoomCode());
         document.getElementById('player-notes-btn')?.addEventListener('click', () => UI.openPlayerNotes());
         document.getElementById('room-menu-btn')?.addEventListener('click', () => this.openRoomMenu());
@@ -174,7 +189,10 @@ const App = {
         document.getElementById('join-room-btn').addEventListener('click', () => this.joinRoom());
 
         document.getElementById('room-code').addEventListener('input', (event) => {
-            event.target.value = event.target.value.toUpperCase();
+            event.target.value = event.target.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+            if (this.invite && this.invite.code !== event.target.value) this.clearInviteQueryFromUrl();
+            const node = MQTTBrokerConfig.brokerForCode(event.target.value);
+            UI.updateBrokerStatus('idle', node ? '将通过 ' + MQTTBrokerConfig.getBrokerLabel(node) + ' 加入房间' : '请输入 4 位房间号');
         });
 
         document.getElementById('player-name').addEventListener('keypress', (event) => {
@@ -225,8 +243,12 @@ const App = {
     },
 
     async restoreSession() {
+        this.sessionRestorePending = true;
+        this.setHomeActionsBusy(true);
+        const actions = document.getElementById('resume-actions');
+        if (actions) actions.hidden = true;
         try {
-            const restored = await RoomManager.restoreSession();
+            const restored = await RoomManager.restoreSession(this.invite);
             if (!restored) return;
 
             this.clearInviteQueryFromUrl();
@@ -243,8 +265,21 @@ const App = {
 
             UI.showToast('已恢复房间连接');
         } catch (error) {
-            console.warn('[App] Session restore failed', error);
-            UI.showToast('恢复连接失败，可刷新重试', 5000);
+            RoomManager._cleanup(false);
+            if (error.code === 'SESSION_IN_USE') {
+                UI.updateBrokerStatus('idle', '原座位已在其他标签页连接，这里可以用新身份加入');
+                return;
+            }
+            const session = RoomManager._loadSession();
+            if (session && actions) {
+                this.failedSessionId = session.playerId;
+                actions.hidden = false;
+                document.getElementById('resume-btn').textContent = '重连房间 ' + session.roomCode;
+            }
+            UI.updateBrokerStatus('error', '恢复失败 · ' + error.message);
+        } finally {
+            this.sessionRestorePending = false;
+            this.setHomeActionsBusy(false);
         }
     },
 
@@ -434,15 +469,19 @@ const App = {
         try {
             const code = await RoomManager.createRoom(name);
             this.clearInviteQueryFromUrl();
+            document.getElementById('resume-actions').hidden = true;
+            document.getElementById('room-code').value = '';
             document.getElementById('display-room-code').textContent = code;
             const barCode = document.getElementById('room-bar-code');
             if (barCode) barCode.textContent = code;
             UI.showView('lobby');
             UI.renderLobbyPlayers(RoomManager.latestPlayers);
             this.updateLobbyPanels();
-            UI.showToast('房间已创建: ' + code);
+            const fallback = database.brokerUrl !== MQTTBrokerConfig.getSelectedBroker();
+            UI.showToast(fallback ? '已切换到 ' + MQTTBrokerConfig.getBrokerLabel(database.brokerUrl) + ' · 房间 ' + code : '房间已创建: ' + code);
         } catch (error) {
-            RoomManager._cleanup(true);
+            RoomManager._cleanup(false);
+            UI.updateBrokerStatus('error', '创建失败 · ' + error.message);
             UI.showToast('创建失败: ' + error.message);
         } finally {
             this.roomActionPending = false;
@@ -462,7 +501,7 @@ const App = {
             return;
         }
 
-        if (!code) {
+        if (!/^[A-Z0-9]{4}$/.test(code)) {
             UI.showToast('请输入 4 位房间号');
             document.getElementById('room-code')?.focus();
             return;
@@ -473,8 +512,9 @@ const App = {
         this.setHomeActionsBusy(true);
 
         try {
-            await RoomManager.joinRoom(code, name);
+            await RoomManager.joinRoom(code, name, this.invite?.code === code ? this.invite.broker : null);
             this.clearInviteQueryFromUrl();
+            document.getElementById('resume-actions').hidden = true;
             document.getElementById('display-room-code').textContent = code;
             const barCode = document.getElementById('room-bar-code');
             if (barCode) barCode.textContent = code;
@@ -483,7 +523,8 @@ const App = {
             this.updateLobbyPanels();
             UI.showToast('已加入房间 ' + code);
         } catch (error) {
-            RoomManager._cleanup(true);
+            RoomManager._cleanup(false);
+            UI.updateBrokerStatus('error', '加入失败 · ' + error.message);
             UI.showToast('加入失败: ' + error.message);
         } finally {
             this.roomActionPending = false;
@@ -545,9 +586,10 @@ const App = {
 
     async leaveRoom() {
         if (this.roomActionPending) return;
+        const offline = database.ready === false || database.connected === false || database.connectionStatus?.state === 'waiting';
         const ok = await UI.confirmAction({
-            title: '退出当前房间？',
-            message: RoomManager.roomState === 'playing'
+            title: offline ? '断开连接并返回首页？' : '退出当前房间？',
+            message: offline ? '将清除本机的恢复入口，其他人可能要等掉线宽限期结束后才看到你离开。' : RoomManager.roomState === 'playing'
                 ? '对局正在进行中，退出将按永久离场处理。确定离开吗？'
                 : '确定要离开当前候场房间吗？',
             confirmText: '确认退出',
@@ -557,7 +599,8 @@ const App = {
 
         this.roomActionPending = true;
         try {
-            await RoomManager.leaveRoom();
+            if (offline) RoomManager._cleanup(true);
+            else await RoomManager.leaveRoom();
             this.clearPhaseTimers();
             this.collapseRolePanel();
             UI.showView('home');
@@ -868,6 +911,7 @@ window.onGameChange = (game) => {
     const previousPhase = App._lastRenderedPhase;
     App._lastRenderedPhase = game?.phase || null;
 
+    clearTimeout(App.privateSyncTimer);
     GameManager.gameData = game;
     Workshop.updateGame(game);
     PlayerNotes.useGame(database.brokerUrl, RoomManager.currentRoom, RoomManager.playerId, game);
@@ -947,6 +991,13 @@ window.onGameChange = (game) => {
             const waitingList = activePlayers.filter((pid) => !GameManager.players?.[pid]?.isReady).map((pid) => `${UI.getSeatNumber(pid)}号`);
 
             if (!myRole) {
+                // A broker can acknowledge a private card while a mobile client
+                // is still resubscribing. Ask for the same sealed card again.
+                App.privateSyncTimer = setTimeout(() => {
+                    if (GameManager.gameData?.gameId === game.gameId && !GameManager.getMyRole() && database.ready) {
+                        database.reconnectNow();
+                    }
+                }, 4500);
                 UI.renderCenterStage(`
                     <div class="stage-card-inner">
                         <p class="stage-eyebrow">加密发牌中</p>

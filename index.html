@@ -6,11 +6,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Avalon - 多人在线投票推理游戏">
     <title>Avalon - 阿瓦隆</title>
-    <link rel="stylesheet" href="css/styles.css?v=20261227-1">
-    <link rel="stylesheet" href="css/workshop.css?v=20261227-1">
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <!-- MQTT.js browser bundle -->
-    <script src="https://unpkg.com/mqtt@5.15.2/dist/mqtt.min.js"></script>
+    <link rel="stylesheet" href="css/styles.css?v=20261231-1">
+    <link rel="stylesheet" href="css/workshop.css?v=20261231-1">
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 </head>
 
 <body>
@@ -55,13 +53,17 @@
                     </button>
 
                     <details class="broker-details">
-                        <summary>联机节点 <span id="broker-summary-label" class="broker-summary-label"></span></summary>
-                        <p class="hint" style="margin-top: 6px;">同一房间需在同一节点；点好友邀请链接进入会自动对齐。</p>
+                        <summary>建房首选节点 <span id="broker-summary-label" class="broker-summary-label"></span></summary>
+                        <p class="hint" style="margin-top: 6px;">建房失败会自动尝试其他节点。加入时按邀请链接或新版房间号自动匹配。</p>
                         <select id="broker-select" class="broker-select" aria-label="联机服务器"></select>
                     </details>
-                    <div id="broker-status" class="broker-status" data-state="idle">
+                    <div id="broker-status" class="broker-status" data-state="idle" role="status">
                         <span class="broker-status-dot"></span>
                         <span class="broker-status-text">将在创建或加入房间时连接</span>
+                    </div>
+                    <div id="resume-actions" class="resume-actions" hidden>
+                        <button type="button" class="pill-cta-btn" id="resume-btn">重连原房间</button>
+                        <button type="button" class="text-button" id="forget-btn">不再恢复</button>
                     </div>
                 </div>
             </div>
@@ -80,6 +82,12 @@
                         <button id="share-invite-btn" class="pill-cta-btn" type="button">🔗 邀请好友</button>
                         <button id="leave-room-btn" class="icon-chip-btn danger-chip" type="button">退出</button>
                     </div>
+                </div>
+
+                <div class="broker-status lobby-network" id="lobby-network" data-state="idle">
+                    <span class="broker-status-dot"></span>
+                    <span id="lobby-connection-message">正在连接…</span>
+                    <button class="topbar-pill warn-pill" type="button" id="lobby-reconnect" hidden>立即重连</button>
                 </div>
 
                 <div class="surface-card lobby-seats-card">
@@ -280,17 +288,18 @@
     <input id="template-import" type="file" accept=".json,application/json" hidden>
 
     <!-- Scripts -->
-    <script src="js/mqtt-config.js?v=20261227-1"></script>
-    <script src="js/mqtt-database.js?v=20261227-1"></script>
-    <script src="js/roles.js?v=20261227-1"></script>
-    <script src="js/rules-config.js?v=20261227-1"></script>
-    <script src="js/player-notes.js?v=20261227-1"></script>
-    <script src="js/room-manager.js?v=20261227-1"></script>
-    <script src="js/game.js?v=20261227-1"></script>
-    <script src="js/game-expansion.js?v=20261227-1"></script>
-    <script src="js/ui.js?v=20261227-1"></script>
-    <script src="js/workshop.js?v=20261227-1"></script>
-    <script src="js/app.js?v=20261227-1"></script>
+    <script src="js/vendor/mqtt-5.15.2.min.js"></script>
+    <script src="js/mqtt-config.js?v=20261231-1"></script>
+    <script src="js/mqtt-database.js?v=20261231-1"></script>
+    <script src="js/roles.js?v=20261231-1"></script>
+    <script src="js/rules-config.js?v=20261231-1"></script>
+    <script src="js/player-notes.js?v=20261231-1"></script>
+    <script src="js/room-manager.js?v=20261231-1"></script>
+    <script src="js/game.js?v=20261231-1"></script>
+    <script src="js/game-expansion.js?v=20261231-1"></script>
+    <script src="js/ui.js?v=20261231-1"></script>
+    <script src="js/workshop.js?v=20261231-1"></script>
+    <script src="js/app.js?v=20261231-1"></script>
 </body>
 
 </html>

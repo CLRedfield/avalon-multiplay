@@ -12,42 +12,42 @@ const RoomManager = {
     gameStartPending: false,
     sessionKey: 'avalon_session_v5',
 
-    _generateRoomCode() {
-        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-        let code = '';
-        for (let i = 0; i < 4; i++) {
-            code += chars.charAt(Math.floor(Math.random() * chars.length));
-        }
-        return code;
-    },
-
     _generatePlayerId() {
         return 'player_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
     },
 
     _saveSession() {
         if (!this.currentRoom || !this.playerId) return;
-
-        try { localStorage.setItem(this.sessionKey, JSON.stringify({
-            roomCode: this.currentRoom,
-            playerId: this.playerId,
-            playerName: this.playerName || '',
+        const value = JSON.stringify({
+            roomCode: this.currentRoom, playerId: this.playerId, playerName: this.playerName || '',
             brokerUrl: database.brokerUrl || MQTTBrokerConfig.getSelectedBroker()
-        })); } catch (error) { console.warn('[RoomManager] Session could not be saved', error); }
-    },
-
-    _loadSession() {
-        try {
-            const raw = localStorage.getItem(this.sessionKey);
-            return raw ? JSON.parse(raw) : null;
-        } catch (error) {
-            console.warn('[RoomManager] Failed to parse session', error);
-            return null;
+        });
+        // Each tab refreshes its own seat. Local storage also supports reopening a closed tab.
+        for (const key of ['sessionStorage', 'localStorage']) {
+            try { (window[key] || (key === 'localStorage' ? localStorage : null))?.setItem(this.sessionKey, value); }
+            catch (_) { /* Private browsing may only support a memory session. */ }
         }
     },
 
-    _clearSession() {
-        try { localStorage.removeItem(this.sessionKey); } catch (error) { /* Memory-only session. */ }
+    _loadSession() {
+        for (const key of ['sessionStorage', 'localStorage']) {
+            try {
+                const storage = window[key] || (key === 'localStorage' ? localStorage : null);
+                const session = JSON.parse(storage?.getItem(this.sessionKey) || 'null');
+                if (session?.roomCode && session?.playerId) return session;
+            } catch (_) { /* Fall through to the other store. */ }
+        }
+        return null;
+    },
+
+    _clearSession(playerId = this.playerId) {
+        for (const key of ['sessionStorage', 'localStorage']) {
+            try {
+                const storage = window[key] || (key === 'localStorage' ? localStorage : null);
+                const saved = JSON.parse(storage?.getItem(this.sessionKey) || 'null');
+                if (saved?.playerId === playerId) storage.removeItem(this.sessionKey);
+            } catch (_) { /* Memory-only session. */ }
+        }
     },
 
     _getPlayerRef(playerId = this.playerId) {
@@ -133,19 +133,29 @@ const RoomManager = {
     },
 
     async createRoom(playerName) {
-        this._clearSession();
         this.playerName = playerName;
         this.playerId = this._generatePlayerId();
         this.isHost = true;
-
+        const preferred = MQTTBrokerConfig.getSelectedBroker();
+        const candidates = [preferred, ...MQTTBrokerConfig.alternatives.filter((url) => url !== preferred)];
         let roomCode;
-        let exists = true;
-        while (exists) {
-            roomCode = this._generateRoomCode();
-            await database.connectForRoom(roomCode, this.playerId, MQTTBrokerConfig.getSelectedBroker());
-            const snapshot = await database.ref('rooms/' + roomCode).once('value');
-            exists = snapshot.exists();
+        // Fail over only before publishing a room. A live game never changes brokers.
+        for (const broker of candidates) {
+            try {
+                for (let i = 0; i < 4; i++) {
+                    const code = MQTTBrokerConfig.createCode(broker);
+                    await database.connectForRoom(code, this.playerId, broker, 'create');
+                    if (!(await database.ref('rooms/' + code).once('value')).exists()) {
+                        roomCode = code;
+                        break;
+                    }
+                }
+                if (roomCode) break;
+            } catch (error) {
+                if (error.code !== 'BROKER_UNAVAILABLE') throw error;
+            }
         }
+        if (!roomCode) throw new Error('联机节点均不可用，请检查网络或切换 Wi-Fi / 移动数据后重试');
 
         this.currentRoom = roomCode;
         this.hostId = this.playerId;
@@ -157,6 +167,7 @@ const RoomManager = {
             state: 'waiting',
             createdAt: Date.now(),
             brokerUrl: database.brokerUrl,
+            joinProtocol: 1,
             settings: {
                 template: GameConfig.preset('randomGods')
             },
@@ -184,15 +195,18 @@ const RoomManager = {
         return roomCode;
     },
 
-    async joinRoom(roomCode, playerName) {
-        this._clearSession();
+    async joinRoom(roomCode, playerName, inviteBroker = null) {
+        roomCode = String(roomCode).trim().toUpperCase();
+        if (!/^[A-Z0-9]{4}$/.test(roomCode)) throw new Error('请输入正确的 4 位房间号');
         this.playerName = playerName;
         this.playerId = this._generatePlayerId();
         this.isHost = false;
         this.hostId = null;
         this.currentRoom = roomCode;
 
-        await database.connectForRoom(roomCode, this.playerId, MQTTBrokerConfig.getSelectedBroker());
+        const broker = MQTTBrokerConfig.alternatives.includes(inviteBroker) ? inviteBroker
+            : MQTTBrokerConfig.brokerForCode(roomCode) || MQTTBrokerConfig.getSelectedBroker();
+        await database.connectForRoom(roomCode, this.playerId, broker, 'join');
         const roomRef = database.ref('rooms/' + roomCode);
         const initialSnapshot = await roomRef.once('value');
         if (!initialSnapshot.exists()) {
@@ -211,6 +225,19 @@ const RoomManager = {
             throw new Error('房间已满');
         }
 
+        if (initialRoom.joinProtocol === 1) {
+            await database.joinLobby(playerName);
+        } else {
+            await this._joinLegacyRoom(roomRef, playerName);
+        }
+        this.roomRef = roomRef;
+        this.hostId = database.envelope?.room?.host || null;
+        this._saveSession();
+        await this._setupPresence();
+        this._setupListeners();
+    },
+
+    async _joinLegacyRoom(roomRef, playerName) {
         const playerPayload = {
             name: playerName,
             isHost: false,
@@ -256,25 +283,21 @@ const RoomManager = {
 
             throw new Error('加入房间失败，请重试');
         }
-
-        this.roomRef = roomRef;
-        this.hostId = transactionResult.snapshot.val()?.host || null;
-        this._saveSession();
-        await this._setupPresence();
-        this._setupListeners();
     },
 
-    async restoreSession() {
+    async restoreSession(invite = null) {
         const session = this._loadSession();
         if (!session?.roomCode || !session?.playerId) return null;
+        if (invite && (invite.code !== session.roomCode ||
+            (invite.broker && invite.broker !== session.brokerUrl))) return null;
 
-        const brokerUrl = MQTTBrokerConfig.setSelectedBroker(session.brokerUrl || MQTTBrokerConfig.getSelectedBroker());
-        await database.connectForRoom(session.roomCode, session.playerId, brokerUrl);
+        const brokerUrl = session.brokerUrl || MQTTBrokerConfig.getSelectedBroker();
+        await database.connectForRoom(session.roomCode, session.playerId, brokerUrl, 'restore');
         const roomRef = database.ref('rooms/' + session.roomCode);
         const snapshot = await roomRef.once('value');
 
         if (!snapshot.exists()) {
-            this._clearSession();
+            this._clearSession(session.playerId);
             await database.disconnectRoom();
             return null;
         }
@@ -283,7 +306,7 @@ const RoomManager = {
         const player = roomData.players?.[session.playerId];
 
         if (!player || player.left) {
-            this._clearSession();
+            this._clearSession(session.playerId);
             await database.disconnectRoom();
             return null;
         }
@@ -293,7 +316,7 @@ const RoomManager = {
             && Array.isArray(roomData.game?.playerOrder)
             && !roomData.game.playerOrder.includes(session.playerId)
         ) {
-            this._clearSession();
+            this._clearSession(session.playerId);
             await database.disconnectRoom();
             return null;
         }

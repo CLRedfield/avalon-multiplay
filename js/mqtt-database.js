@@ -3,6 +3,9 @@
     const PROTOCOL_VERSION = 3;
     const INITIAL_STATE_WAIT_MS = 1200;
     const REQUEST_TIMEOUT_MS = 75000;
+    const JOIN_TIMEOUT_MS = 12000;
+    const DISCOVERY_WAIT_MS = 6500;
+    const DISCOVERY_RETRIES = [900, 2200, 4200];
     const HEARTBEAT_MS = 5000;
     const PEER_TIMEOUT_MS = 20000;
     const PLAYER_GRACE_MS = 15000;
@@ -203,6 +206,11 @@
             this.connectionPromise = null;
             this.connectionGeneration = 0;
             this.initialStateTimer = null;
+            this.discoveryTimers = [];
+            this.lastDiscoveryReply = 0;
+            this.subscriptionId = 0;
+            this.syncRetryTimer = null;
+            this.cancelConnect = null;
             this.cryptoIdentity = null;
             this.actionHandler = null;
             this.privateListeners = [];
@@ -219,6 +227,8 @@
             this.connectionStatus = { state: 'idle' };
             this.retryDelayMs = 800;
             this.requestTimeoutMs = REQUEST_TIMEOUT_MS;
+            this.discoveryWaitMs = DISCOVERY_WAIT_MS;
+            this.initialWaitMs = INITIAL_STATE_WAIT_MS;
             this.playerGraceMs = PLAYER_GRACE_MS;
             this.hostGraceMs = HOST_GRACE_MS;
             this.wakeHandler = () => {
@@ -491,8 +501,61 @@
 
         reconnectNow() {
             if (!this.client) return;
-            if (!this.connected) this.client.reconnect?.();
-            else this._synchronize().catch(() => undefined);
+            if (!this.connected || (this.lastEchoAt && Date.now() - this.lastEchoAt > PEER_TIMEOUT_MS)) {
+                this.ready = false;
+                this._emitStatus('connecting', '正在重新连接…');
+                this.client.reconnect?.();
+            } else this._resume();
+        }
+
+        _resume() {
+            const generation = this.connectionGeneration;
+            const subscription = this.subscriptionId;
+            clearTimeout(this.syncRetryTimer);
+            this._synchronize().catch((error) => {
+                if (generation !== this.connectionGeneration || subscription !== this.subscriptionId || !this.connected) return;
+                this._emitStatus('error', error.message + '，正在重新同步…');
+                this.syncRetryTimer = setTimeout(() => this._resume(), 2500);
+            });
+        }
+
+        _stopDiscovery() {
+            clearTimeout(this.initialStateTimer);
+            this.initialStateTimer = null;
+            this.discoveryTimers.forEach(clearTimeout);
+            this.discoveryTimers = [];
+        }
+
+        // Public brokers may accept a retained PUBLISH but never replay it to
+        // later subscribers. Ask the live host after SUBACK, with bounded retries.
+        _discoverRoom(intent) {
+            this._stopDiscovery();
+            if (this.initialStateKnown) return;
+            const joining = intent === 'join' || (intent === 'restore' && !this.envelope?.room);
+            const probe = () => {
+                if (!this.connected || this.initialStateKnown) return;
+                this._publishRaw(this._topic('presence'), JSON.stringify({
+                    type: 'discover', protocol: PROTOCOL_VERSION, roomCode: this.roomCode
+                }), { qos: 1, retain: false }).catch(() => undefined);
+            };
+            this.initialStateTimer = setTimeout(() => this._markInitialStateKnown(),
+                joining ? this.discoveryWaitMs : this.initialWaitMs);
+            this.discoveryTimers = DISCOVERY_RETRIES.map((ms) => setTimeout(probe, ms));
+            probe();
+        }
+
+        async _replyToDiscovery() {
+            const envelope = this.envelope;
+            if (!this.ready || !this.connected || !envelope?.room || envelope.room.host !== this.playerId) return;
+            // A single reply serves all current joiners. Never disclose private
+            // data, write retained state, or let a requester pick the target topic.
+            if (Date.now() - this.lastDiscoveryReply < 350) return;
+            this.lastDiscoveryReply = Date.now();
+            const generation = this.connectionGeneration;
+            const signed = envelope.stateSignature && envelope.signerPlayerId === this.playerId
+                ? envelope : await this._signEnvelope(envelope);
+            if (generation !== this.connectionGeneration || this.envelope !== envelope) return;
+            await this._publishRaw(this._topic('state'), JSON.stringify(signed), { qos: 1, retain: false });
         }
 
         async _acquireSessionLock() {
@@ -501,7 +564,7 @@
             await new Promise((resolve, reject) => {
                 navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
                     if (!lock) {
-                        reject(new Error('此玩家已在另一个标签页连接；请回到原页面，或关闭原页面后刷新'));
+                        reject(Object.assign(new Error('此玩家已在另一个标签页连接'), { code: 'SESSION_IN_USE' }));
                         return;
                     }
                     await new Promise((release) => {
@@ -512,29 +575,34 @@
             });
         }
 
-        async _synchronize() {
+        async _synchronize(intent = 'restore') {
             if (this.syncPromise) return this.syncPromise;
             const generation = this.connectionGeneration;
+            const subscription = this.subscriptionId;
+            const current = () => generation === this.connectionGeneration && subscription === this.subscriptionId && this.connected;
             this.ready = false;
-            this._emitStatus('syncing', '正在恢复房间状态…');
+            const label = MQTTBrokerConfig.getBrokerLabel(this.brokerUrl);
+            const message = intent === 'join' ? '正在联系房主…' : intent === 'create' ? '正在检查房间号…' : '正在恢复房间状态…';
+            this._emitStatus('syncing', label + ' · ' + message);
             this.syncPromise = (async () => {
                 await this._waitForInitialState();
-                if (generation !== this.connectionGeneration || !this.connected) return;
+                if (!current()) return;
                 if (this.envelope?.room?.host === this.playerId) {
                     // Republish the durable checkpoint after broker data loss or a refresh.
                     await this._publishState(this.envelope);
                 }
                 if (this.envelope?.room?.players?.[this.playerId]) {
                     const response = await this._requestAction('sync', {}, this.envelope.version);
+                    if (!current()) return;
                     if (!response.ok) throw new Error(response.error || '恢复房间失败');
                     if (response.envelope) this._acceptEnvelope(response.envelope);
                 }
-                if (generation !== this.connectionGeneration || !this.connected) return;
+                if (!current()) return;
                 this.ready = true;
                 this._emitStatus('connected', '已连接 · 状态已同步');
                 window.dispatchEvent(new CustomEvent('avalon-room-resumed'));
             })().finally(() => {
-                if (generation === this.connectionGeneration) this.syncPromise = null;
+                if (generation === this.connectionGeneration && subscription === this.subscriptionId) this.syncPromise = null;
             });
             return this.syncPromise;
         }
@@ -542,10 +610,12 @@
         _startHeartbeat() {
             clearTimeout(this.heartbeatTimer);
             const generation = this.connectionGeneration;
+            const subscription = this.subscriptionId;
+            const active = () => generation === this.connectionGeneration && subscription === this.subscriptionId && this.connected;
             const tick = async () => {
-                if (generation !== this.connectionGeneration || !this.connected) return;
+                if (!active()) return;
                 try {
-                    await this._announcePresence('heartbeat');
+                    this._announcePresence('heartbeat').catch(() => undefined);
                     const now = Date.now();
                     // A broken local socket must never elect this client as a new host.
                     if (now - this.lastEchoAt > PEER_TIMEOUT_MS) {
@@ -564,23 +634,24 @@
                 } catch (error) {
                     // MQTT's reconnect loop owns transport recovery.
                 }
-                if (generation === this.connectionGeneration && this.connected) {
+                if (active()) {
                     this.heartbeatTimer = setTimeout(tick, HEARTBEAT_MS);
                 }
             };
             this.heartbeatTimer = setTimeout(tick, HEARTBEAT_MS);
         }
 
-        async connectForRoom(roomCode, playerId, brokerUrl = null) {
+        async connectForRoom(roomCode, playerId, brokerUrl = null, intent = 'auto') {
             const normalizedRoomCode = String(roomCode || '').trim().toUpperCase();
             const selectedBroker = brokerUrl || MQTTBrokerConfig.getSelectedBroker();
 
-            if (!normalizedRoomCode || !playerId) {
-                throw new Error('缺少房间号或玩家标识');
-            }
+            if (!/^[A-Z0-9]{4}$/.test(normalizedRoomCode) || !playerId) throw new Error('请输入正确的 4 位房间号');
+            if (!MQTTBrokerConfig.alternatives.includes(selectedBroker)) throw new Error('联机节点无效');
+            if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('请用系统浏览器在 HTTPS 页面打开游戏');
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('当前设备离线，请先恢复网络');
 
             if (
-                this.connected
+                this.connected && this.ready
                 && this.roomCode === normalizedRoomCode
                 && this.playerId === playerId
                 && this.brokerUrl === selectedBroker
@@ -600,6 +671,8 @@
             this.transportId = createId('av').slice(0, 22);
             this.envelope = null;
             this.initialStateKnown = false;
+            this.lastDiscoveryReply = 0;
+            this._emitStatus('connecting', '正在准备安全连接…');
             await this._ensureCryptoIdentity(playerId);
             this._restoreHostSecrets();
             this._restoreCheckpoint();
@@ -625,17 +698,22 @@
             });
 
             await this._acquireSessionLock();
-            this._emitStatus('connecting', `正在连接 ${selectedBroker}`);
+            const label = MQTTBrokerConfig.getBrokerLabel(selectedBroker);
+            this._emitStatus('connecting', '正在连接 ' + label + '…');
 
             this.connectionPromise = new Promise((resolve, reject) => {
                 let settled = false;
-                const timeoutId = setTimeout(() => {
-                    if (settled || generation !== this.connectionGeneration) return;
+                const fail = (error) => {
+                    if (settled) return;
                     settled = true;
-                    reject(new Error(`连接联机服务器超时: ${selectedBroker}`));
-                    this._emitStatus('error', '连接超时，请更换联机服务器');
-                }, 10000);
-
+                    clearTimeout(timeoutId);
+                    this.cancelConnect = null;
+                    reject(error);
+                };
+                const transportError = (message) => Object.assign(new Error(message), { code: 'BROKER_UNAVAILABLE' });
+                const deadline = Date.now() + (intent === 'create' ? 10000 : intent === 'restore' ? 25000 : 18000);
+                let timeoutId = setTimeout(() => fail(transportError(label + ' 连接超时')), intent === 'create' ? 6500 : 10000);
+                this.cancelConnect = () => fail(new Error('联机连接已关闭'));
                 this.client = mqtt.connect(selectedBroker, {
                     clientId: this.transportId,
                     clean: true,
@@ -655,38 +733,50 @@
 
                 this.client.on('connect', () => {
                     if (generation !== this.connectionGeneration) return;
+                    const subscription = ++this.subscriptionId;
                     this.connectedAt = Date.now();
                     this.lastEchoAt = Date.now();
+                    this.echoReceived = false;
                     this.ready = false;
+                    this.syncPromise = null;
+                    clearTimeout(this.syncRetryTimer);
+                    const current = () => generation === this.connectionGeneration && subscription === this.subscriptionId && this.connected;
                     const topics = [stateTopic, commandTopic, responseTopic, presenceTopic, privateTopic];
-                    this.client.subscribe(topics, { qos: 1 }, (error) => {
-                        if (error) {
-                            if (!settled) {
-                                settled = true;
-                                clearTimeout(timeoutId);
-                                reject(error);
+                    this.client.subscribe(topics, { qos: 1 }, (error, grants) => {
+                        if (!current()) return;
+                        if (error || grants?.some((grant) => grant.qos >= 128)) {
+                            if (!settled) fail(transportError(label + ' 拒绝订阅房间频道'));
+                            else {
+                                this._emitStatus('error', '订阅失败，正在重新连接…');
+                                this.client.reconnect?.();
                             }
-                            this._emitStatus('error', '订阅房间频道失败');
                             return;
                         }
-
-                        clearTimeout(this.initialStateTimer);
-                        this.initialStateTimer = setTimeout(() => {
-                            if (generation === this.connectionGeneration) {
-                                this._markInitialStateKnown();
-                            }
-                        }, INITIAL_STATE_WAIT_MS);
                         this._announcePresence('online').catch(() => undefined);
                         this._startHeartbeat();
-                        this._synchronize().catch((error) => {
-                            this._emitStatus('error', error.message || '同步失败，请重试连接');
-                        });
-
-                        if (!settled) {
+                        this._discoverRoom(intent);
+                        if (settled) {
+                            this._resume();
+                            return;
+                        }
+                        clearTimeout(timeoutId);
+                        timeoutId = setTimeout(() => fail(transportError(label + ' 同步超时，请重试')),
+                            Math.min(deadline - Date.now(), intent === 'restore' ? 20000 : 10500));
+                        this._synchronize(intent).then(() => {
+                            if (!current() || settled) return;
+                            if (intent === 'create' && !this.echoReceived) {
+                                fail(transportError(label + ' 无法收发房间消息'));
+                                return;
+                            }
+                            if ((intent === 'join' || intent === 'restore') && !this.envelope?.room) {
+                                fail(new Error('未收到房主回应，请核对房间号，并让房主保持大厅在前台或重新邀请'));
+                                return;
+                            }
                             settled = true;
                             clearTimeout(timeoutId);
+                            this.cancelConnect = null;
                             resolve();
-                        }
+                        }).catch((error) => { if (current()) fail(error); });
                     });
                 });
 
@@ -710,21 +800,19 @@
                     this._emitStatus('connecting', '联机服务器断开，正在重连');
                 });
 
-                this.client.on('offline', () => {
+                const lost = () => {
                     if (generation !== this.connectionGeneration) return;
+                    this.subscriptionId++;
                     this.ready = false;
+                    this.syncPromise = null;
+                    this._stopDiscovery();
                     clearTimeout(this.heartbeatTimer);
+                    clearTimeout(this.syncRetryTimer);
                     this._clearOfflineTimers();
-                    this._emitStatus('offline', '联机服务器已断开');
-                });
-
-                this.client.on('close', () => {
-                    if (generation !== this.connectionGeneration) return;
-                    this.ready = false;
-                    clearTimeout(this.heartbeatTimer);
-                    this._clearOfflineTimers();
-                    this._emitStatus('offline', '连接已断开，正在自动重连…');
-                });
+                    this._emitStatus('offline', label + ' 已断开，正在自动重连…');
+                };
+                this.client.on('offline', lost);
+                this.client.on('close', lost);
 
                 this.client.on('error', (error) => {
                     if (generation !== this.connectionGeneration) return;
@@ -735,18 +823,20 @@
 
             try {
                 await this.connectionPromise;
-                await this.syncPromise;
                 window.addEventListener?.('online', this.wakeHandler);
                 window.addEventListener?.('pageshow', this.wakeHandler);
                 if (typeof document !== 'undefined') document.addEventListener('visibilitychange', this.visibilityHandler);
             } catch (error) {
-                await this.disconnectRoom();
+                if (generation === this.connectionGeneration) await this.disconnectRoom();
                 throw error;
             }
         }
 
         async disconnectRoom() {
             this.connectionGeneration += 1;
+            this.subscriptionId++;
+            this.cancelConnect?.();
+            this.cancelConnect = null;
             this.ready = false;
             this.lastPublishedVersion = null;
             this.releaseSessionLock?.();
@@ -758,8 +848,8 @@
             window.removeEventListener?.('online', this.wakeHandler);
             window.removeEventListener?.('pageshow', this.wakeHandler);
             if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
-            clearTimeout(this.initialStateTimer);
-            this.initialStateTimer = null;
+            this._stopDiscovery();
+            clearTimeout(this.syncRetryTimer);
             const client = this.client;
             this.client = null;
             this.connectionPromise = null;
@@ -775,31 +865,29 @@
             const stateWaiters = this.initialStateWaiters.splice(0);
             stateWaiters.forEach(({ reject }) => reject(new Error('联机连接已关闭')));
 
-            if (client) {
-                await new Promise((resolve) => {
-                    try {
-                        client.end(true, {}, resolve);
-                        setTimeout(resolve, 300);
-                    } catch (error) {
-                        resolve();
-                    }
-                });
-            }
-
+            // Clear session fields synchronously. A slow end() callback from
+            // a previous attempt must not reset a newly opened connection.
             this.roomCode = null;
             this.playerId = null;
             this.brokerUrl = null;
             this.transportId = null;
             this.envelope = null;
+            this.hostSecrets = null;
             this.initialStateKnown = false;
             this.listeners = [];
-            this._emitStatus('idle', '已断开联机服务器');
+            if (client) {
+                this._emitStatus('idle', '已断开联机服务器');
+                await new Promise((resolve) => {
+                    const finish = () => { clearTimeout(timer); resolve(); };
+                    const timer = setTimeout(finish, 300);
+                    try { client.end(true, {}, finish); } catch (_) { finish(); }
+                });
+            }
         }
 
         _markInitialStateKnown() {
             if (this.initialStateKnown) return;
-            clearTimeout(this.initialStateTimer);
-            this.initialStateTimer = null;
+            this._stopDiscovery();
             this.initialStateKnown = true;
             const waiters = this.initialStateWaiters.splice(0);
             waiters.forEach(({ resolve }) => resolve());
@@ -1047,13 +1135,15 @@
 
         _sendRequest(command) {
             const generation = this.connectionGeneration;
+            const bootstrap = command.action === 'join' || command.action === 'sync' ||
+                (command.type === 'mutation' && !this.envelope?.room?.players?.[this.playerId]);
             return new Promise((resolve, reject) => {
                 const requestId = command.requestId;
                 const timeoutId = setTimeout(() => {
                     clearTimeout(this.pendingRequests.get(requestId)?.retryId);
                     this.pendingRequests.delete(requestId);
-                    reject(new Error('等待房主确认超时，请恢复连接后检查当前状态'));
-                }, this.requestTimeoutMs);
+                    reject(new Error(bootstrap ? '房主未确认，请让房主回到游戏页面后重试' : '等待房主确认超时，请恢复连接后检查当前状态'));
+                }, bootstrap ? Math.min(this.requestTimeoutMs, JOIN_TIMEOUT_MS) : this.requestTimeoutMs);
 
                 const pending = { resolve, reject, timeoutId, retryId: null, attempts: 0, command };
                 this.pendingRequests.set(requestId, pending);
@@ -1063,7 +1153,9 @@
                         pending.attempts++;
                         if (this.envelope?.room?.host === this.playerId) {
                             // Host actions use the same serial authority queue without a broker round trip.
-                            const task = this.commandQueue.then(() => this._handleCommand(command));
+                            const task = this.commandQueue.then(() => {
+                                if (generation === this.connectionGeneration) return this._handleCommand(command);
+                            });
                             this.commandQueue = task.catch(() => undefined);
                         } else {
                             this._publishRaw(this._topic('commands'), JSON.stringify(command), { qos: 1, retain: false })
@@ -1077,16 +1169,20 @@
         }
 
         async publishPrivate(playerId, value, options = {}) {
+            const generation = this.connectionGeneration;
             const publicKey = this.envelope?.room?.players?.[playerId]?.encryptionPublicKey;
             if (!publicKey) throw new Error('目标玩家的安全通道尚未就绪');
             const sealed = await this._sealForPublicKey(value, publicKey);
+            if (generation !== this.connectionGeneration) return;
             const body = {
                 protocol: PROTOCOL_VERSION, playerId, sealed,
                 signerPlayerId: this.playerId, gameId: this.envelope?.room?.game?.gameId || null
             };
+            const signature = await this._signValue(body);
+            if (generation !== this.connectionGeneration) return;
             await this._publishRaw(
                 this._topic(`private/${playerId}`),
-                JSON.stringify({ ...body, signature: await this._signValue(body) }),
+                JSON.stringify({ ...body, signature }),
                 { qos: 1, retain: options.retain !== false }
             );
         }
@@ -1096,6 +1192,7 @@
         }
 
         async _handleMessage(topic, payload) {
+            const generation = this.connectionGeneration;
             if (topic === this._topic('state')) {
                 if (!payload || payload.length === 0) {
                     if (this.envelope?.room) return;
@@ -1106,7 +1203,7 @@
                 }
 
                 const envelope = JSON.parse(payload.toString());
-                if (await this._validateEnvelope(envelope)) {
+                if (await this._validateEnvelope(envelope) && generation === this.connectionGeneration) {
                     this._acceptEnvelope(envelope);
                     this._markInitialStateKnown();
                 }
@@ -1115,7 +1212,10 @@
 
             if (topic === this._topic('commands')) {
                 const command = JSON.parse(payload.toString());
-                const commandTask = this.commandQueue.then(() => this._handleCommand(command));
+                const generation = this.connectionGeneration;
+                const commandTask = this.commandQueue.then(() => {
+                    if (generation === this.connectionGeneration) return this._handleCommand(command);
+                });
                 this.commandQueue = commandTask.catch((error) => {
                     console.warn('[MQTT] Command handling failed', error);
                 });
@@ -1132,6 +1232,7 @@
                     body, signature, this.envelope?.room?.players?.[hostId]?.authPublicKey
                 )) return;
                 if (response.envelope && !await this._validateEnvelope(response.envelope)) return;
+                if (generation !== this.connectionGeneration) return;
                 clearTimeout(pending.timeoutId);
                 clearTimeout(pending.retryId);
                 this.pendingRequests.delete(response.requestId);
@@ -1150,6 +1251,7 @@
                 )) return;
                 if (message.gameId !== (this.envelope?.room?.game?.gameId || null)) return;
                 const value = await this._openSealedValue(message.sealed);
+                if (generation !== this.connectionGeneration) return;
                 for (const listener of [...this.privateListeners]) {
                     try {
                         listener(cloneValue(value));
@@ -1213,6 +1315,8 @@
                 if (room.state !== 'waiting' || path.length !== 0 || command.operation !== 'set') return false;
                 const proposedPlayer = nextRoom?.players?.[senderId];
                 if (!proposedPlayer || !valuesEqual(proposedPlayer.authPublicKey, command.senderPublicSigningKey)) return false;
+                if (proposedPlayer.isHost || proposedPlayer.left || proposedPlayer.connected !== true ||
+                    !proposedPlayer.encryptionPublicKey || Object.values(room.players).filter((p) => !p.left && p.connected !== false).length >= 10) return false;
                 const withoutNewPlayer = cloneValue(nextRoom);
                 delete withoutNewPlayer.players[senderId];
                 return valuesEqual(withoutNewPlayer, room);
@@ -1243,6 +1347,49 @@
             return false;
         }
 
+        async joinLobby(name) {
+            if (!this.ready || !this.connected) throw new Error('连接尚未恢复，请稍后重试');
+            this._emitStatus('syncing', '已找到房间，正在确认座位…');
+            const response = await this._requestAction('join', {
+                name, encryptionPublicKey: this.publicEncryptionKey
+            }, this.envelope.version);
+            if (response.envelope) this._acceptEnvelope(response.envelope);
+            if (!response.ok || !this.envelope?.room?.players?.[this.playerId]) {
+                throw new Error(response.error || '房主未确认座位，请重新加入');
+            }
+            this._emitStatus('connected', '已加入房间');
+        }
+
+        // The host allocates seats on its serial queue. Concurrent joiners do
+        // not need to resend full snapshots or resolve unrelated version races.
+        async _admitPlayer(room, command) {
+            const id = command.senderPlayerId;
+            if (!/^player_[0-9]+_[a-z0-9]{1,12}$/.test(id)) throw new Error('玩家标识无效');
+            const existing = room.players[id];
+            if (existing && !existing.left && existing.transportId === command.senderTransportId) return room;
+            if (existing || room.state !== 'waiting') throw new Error('游戏已经开始或座位已失效');
+            const name = command.payload?.name;
+            const key = command.payload?.encryptionPublicKey;
+            if (typeof name !== 'string' || !name.trim() || name.length > 12) throw new Error('昵称需为 1—12 个字符');
+            if (!key || key.d || key.kty !== 'RSA') throw new Error('玩家安全通道无效');
+            await crypto.subtle.importKey('jwk', key, { name: 'RSA-OAEP', hash: 'SHA-256' }, false, ['encrypt']);
+            const entries = Object.entries(room.players);
+            if (entries.filter(([, p]) => !p.left && p.connected !== false).length >= 10) throw new Error('房间已满');
+            // Only evict seats that have already passed the disconnect grace period.
+            for (const [pid, p] of entries) {
+                if (Object.keys(room.players).length < 10) break;
+                if (pid !== room.host && (p.left || p.connected === false)) delete room.players[pid];
+            }
+            const joinedAt = Math.max(Date.now(), ...entries.map(([, p]) => (p.joinedAt || 0) + 1));
+            room.players[id] = {
+                name: name.trim(), isHost: false, isReady: false, isExiled: false,
+                connected: true, disconnectedAt: null, left: false, joinedAt,
+                transportId: command.senderTransportId, authPublicKey: command.senderPublicSigningKey,
+                encryptionPublicKey: key
+            };
+            return room;
+        }
+
         async _handleCommand(command) {
             const generation = this.connectionGeneration;
             if (
@@ -1258,7 +1405,9 @@
             const room = this.envelope?.room;
             if (!room || room.host !== this.playerId) return;
 
+            const joining = command.type === 'action' && command.action === 'join' && room.joinProtocol === 1;
             let verificationKey = room.players?.[command.senderPlayerId]?.authPublicKey;
+            if (joining && !verificationKey) verificationKey = command.senderPublicSigningKey;
             if (!verificationKey && command.type === 'mutation' && Array.isArray(command.path) && command.path.length === 0) {
                 verificationKey = command.value?.players?.[command.senderPlayerId]?.authPublicKey;
             }
@@ -1287,7 +1436,7 @@
             }
 
             let response;
-            if ((this.envelope?.version || 0) !== command.baseVersion) {
+            if (!joining && (this.envelope?.version || 0) !== command.baseVersion) {
                 response = {
                     protocol: PROTOCOL_VERSION,
                     requestId: command.requestId,
@@ -1303,7 +1452,10 @@
                     let result = null;
                     let nextSecrets;
 
-                    if (command.type === 'action') {
+                    if (joining) {
+                        nextRoom = await this._admitPlayer(cloneValue(currentRoom), command);
+                        if (generation !== this.connectionGeneration || !this.connected) return;
+                    } else if (command.type === 'action') {
                         if (!this.actionHandler) throw new Error('房主尚未加载游戏动作处理器');
                         const game = currentRoom.game;
                         const expected = game?.gameId ? {
@@ -1387,13 +1539,16 @@
         }
 
         async _deliverResponse(command, record) {
+            const generation = this.connectionGeneration;
             // Retry publication too, even when the action itself was already durably committed.
-            if (this.lastPublishedVersion !== this.envelope.version || command.action === 'sync') {
+            if (this.lastPublishedVersion !== this.envelope.version || this.envelope.signerPlayerId !== this.playerId) {
                 await this._publishState(this.envelope);
             }
+            if (generation !== this.connectionGeneration) return;
             await Promise.all((record.privateMessages || []).map((message) => this.publishPrivate(
                 message.playerId, message.value, { retain: message.retain !== false }
             )));
+            if (generation !== this.connectionGeneration) return;
             const body = {
                 protocol: PROTOCOL_VERSION, requestId: command.requestId,
                 ok: !!record.ok, conflict: !!record.conflict,
@@ -1401,6 +1556,7 @@
                 envelope: cloneValue(this.envelope), signerPlayerId: this.playerId
             };
             const response = { ...body, signature: await this._signValue(body) };
+            if (generation !== this.connectionGeneration) return;
             if (command.senderPlayerId === this.playerId && command.senderTransportId === this.transportId) {
                 const pending = this.pendingRequests.get(command.requestId);
                 if (pending) {
@@ -1433,6 +1589,9 @@
 
         async _handlePresence(presence) {
             const generation = this.connectionGeneration;
+            if (presence?.type === 'discover' && presence.protocol === PROTOCOL_VERSION && presence.roomCode === this.roomCode) {
+                return this._replyToDiscovery();
+            }
             if (
                 !presence
                 || presence.protocol !== PROTOCOL_VERSION
@@ -1445,12 +1604,18 @@
 
             const room = this.envelope?.room;
             const currentPlayer = room?.players?.[presence.playerId];
+            // Older guests announce themselves before they have a seat, but
+            // do not send an explicit discovery request.
+            if (!currentPlayer && presence.type === 'online' && presence.playerId !== this.playerId) {
+                return this._replyToDiscovery();
+            }
             const { signature, ...presenceBody } = presence;
             const key = presence.playerId === this.playerId ? this.publicSigningKey : currentPlayer?.authPublicKey;
             if (!await this._verifyValue(presenceBody, signature, key)) return;
             if (generation !== this.connectionGeneration || !this.connected) return;
             if (presence.playerId === this.playerId && presence.transportId === this.transportId && presence.type !== 'offline') {
                 this.lastEchoAt = Date.now();
+                this.echoReceived = true;
                 if (this.ready && !this.offlineTimers.has(room?.host)) {
                     this._emitStatus('connected', `已连接 · 转发往返 ${Math.max(0, Date.now() - presence.at)} ms`);
                 }
@@ -1569,33 +1734,31 @@
                 version: this.envelope?.version || 0,
                 at: Date.now()
             };
-            return this._publishRaw(this._topic('presence'), JSON.stringify({
-                ...body,
-                signature: await this._signValue(body)
-            }), { qos: type === 'heartbeat' ? 0 : 1, retain: false });
+            const generation = this.connectionGeneration;
+            const signature = await this._signValue(body);
+            if (generation !== this.connectionGeneration) return;
+            return this._publishRaw(this._topic('presence'), JSON.stringify({ ...body, signature }),
+                { qos: type === 'heartbeat' ? 0 : 1, retain: false });
+        }
+
+        async _signEnvelope(envelope) {
+            const stateBody = {
+                protocol: envelope.protocol, version: envelope.version,
+                updatedAt: envelope.updatedAt, room: envelope.room, signerPlayerId: this.playerId
+            };
+            return { ...stateBody, stateSignature: await this._signValue(stateBody) };
         }
 
         async _publishState(envelope) {
             const generation = this.connectionGeneration;
-            const stateBody = {
-                protocol: envelope.protocol,
-                version: envelope.version,
-                updatedAt: envelope.updatedAt,
-                room: envelope.room,
-                signerPlayerId: this.playerId
-            };
-            const signedEnvelope = {
-                ...envelope,
-                signerPlayerId: this.playerId,
-                stateSignature: await this._signValue(stateBody)
-            };
+            const signedEnvelope = await this._signEnvelope(envelope);
             if (generation !== this.connectionGeneration) return;
             if (this.envelope?.version === envelope.version && valuesEqual(this.envelope.room, envelope.room)) {
                 this.envelope = signedEnvelope;
                 this._persistCheckpoint();
             }
             await this._publishRaw(this._topic('state'), JSON.stringify(signedEnvelope), { qos: 1, retain: true });
-            this.lastPublishedVersion = envelope.version;
+            if (generation === this.connectionGeneration) this.lastPublishedVersion = envelope.version;
         }
 
         _publishRaw(topic, payload, options) {

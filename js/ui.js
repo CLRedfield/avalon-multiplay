@@ -130,9 +130,18 @@ const UI = {
             const text = status.querySelector('.broker-status-text');
             if (text) text.textContent = message || '';
         }
+        const lobby = document.getElementById('lobby-network');
+        if (lobby) {
+            lobby.dataset.state = state || 'idle';
+            const label = database.brokerUrl ? MQTTBrokerConfig.getBrokerLabel(database.brokerUrl) : '';
+            document.getElementById('lobby-connection-message').textContent =
+                label && state === 'connected' ? label + ' · ' + message : message || '';
+            document.getElementById('lobby-reconnect').hidden = !['waiting', 'offline', 'error', 'connecting'].includes(state);
+        }
         const banner = document.getElementById('connection-banner');
         if (banner) {
             banner.dataset.state = state || 'connected';
+            banner.title = message || '';
             const msgEl = document.getElementById('connection-message');
             if (msgEl) msgEl.textContent = message || '';
             const reconnectBtn = document.getElementById('reconnect-btn');

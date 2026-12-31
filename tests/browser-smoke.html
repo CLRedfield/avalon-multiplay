@@ -59,7 +59,7 @@ iframe{width:100%;height:calc(100vh - 46px);border:0;display:block}
     }
     let html = await (await fetch('../index.html')).text();
     html = html.replace('<head>', '<head><base href="/">')
-        .replace(/<script src="https:\/\/unpkg[^>]+><\/script>/, '')
+        .replace(/<script src="js\/vendor\/mqtt-[^>]+><\/script>/, '')
         .replace(/<script src="js\/mqtt-database[^>]+><\/script>/, '<script src="tests/ui-fixture.js"><' + '/script>');
     const iframe = document.querySelector('iframe');
     iframe.srcdoc = html;
