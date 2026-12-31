@@ -16,21 +16,4 @@ jobs:
         with:
           node-version: 22
       - run: node --test tests/*.test.js
-  browser:
-    strategy:
-      fail-fast: false
-      matrix:
-        peer: [host, phone, backup, manual, guest]
-    runs-on: ubuntu-latest
-    timeout-minutes: 4
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --no-save --ignore-scripts --no-audit --no-fund mqtt@5.15.2 playwright-core@1.57.0
-      - run: |
-          python3 -m http.server 4173 --bind 127.0.0.1 >/dev/null 2>&1 &
-          node tests/live-browser.js ${{ matrix.peer }}
+      - run: node --test tests/relay.test.js

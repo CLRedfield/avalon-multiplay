@@ -557,7 +557,8 @@
         _probeRoom() {
             if (!this.connected || this.initialStateKnown) return;
             this._publishRaw(this._topic('presence'), JSON.stringify({
-                type: 'discover', protocol: PROTOCOL_VERSION, roomCode: this.roomCode
+                // Two joiners (or a retry on a newly available route) are distinct requests.
+                type: 'discover', protocol: PROTOCOL_VERSION, roomCode: this.roomCode, probeId: createId()
             }), { qos: 1, retain: false }).catch(() => undefined);
         }
 
@@ -577,7 +578,20 @@
             if (!this.ready || !this.connected || !envelope?.room || envelope.room.host !== this.playerId) return;
             // A single reply serves all current joiners. Never disclose private
             // data, write retained state, or let a requester pick the target topic.
-            if (Date.now() - this.lastDiscoveryReply < 350) return;
+            const remaining = 350 - (Date.now() - this.lastDiscoveryReply);
+            if (remaining > 0) {
+                // A new subscriber may have missed the last reply. Coalesce
+                // concurrent probes but do not discard the trailing request.
+                if (!this.discoveryReplyTimer) {
+                    this.discoveryReplyTimer = setTimeout(() => {
+                        this.discoveryReplyTimer = null;
+                        this._replyToDiscovery().catch(() => undefined);
+                    }, remaining);
+                }
+                return;
+            }
+            clearTimeout(this.discoveryReplyTimer);
+            this.discoveryReplyTimer = null;
             this.lastDiscoveryReply = Date.now();
             const generation = this.connectionGeneration;
             const signed = envelope.stateSignature && envelope.signerPlayerId === this.playerId
@@ -652,6 +666,10 @@
                         this.client.reconnect?.();
                     } else {
                         for (const [id, player] of Object.entries(this.envelope?.room?.players || {})) {
+                            // Guests may share no route with one another. Only the
+                            // host can judge their availability, guests monitor the host.
+                            if (this.brokerUrl === DEFAULT_BROKER && this.envelope.room.host !== this.playerId
+                                && id !== this.envelope.room.host) continue;
                             const peer = this.peers.get(id);
                             if (id !== this.playerId && !player.left && player.connected !== false
                                 && now - (peer?.seenAt || this.connectedAt) > PEER_TIMEOUT_MS) {
@@ -822,7 +840,7 @@
                             }
                             if ((intent === 'join' || intent === 'restore') && !this.envelope?.room) {
                                 const pathInfo = this.client.lineNames?.join('、') || label;
-                                fail(new Error('已连通 ' + pathInfo + '，未收到房主回应。请确认双方已刷新新版、房间号正确，房主保持前台。线路不重合时请切换网络'));
+                                fail(new Error('已订阅 ' + pathInfo + '，未收到房主回应。请核对房间号，房主保持前台。没有共同线路时请切换网络'));
                                 return;
                             }
                             settled = true;
@@ -909,6 +927,8 @@
             window.removeEventListener?.('pageshow', this.wakeHandler);
             if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
             this._stopDiscovery();
+            clearTimeout(this.discoveryReplyTimer);
+            this.discoveryReplyTimer = null;
             clearTimeout(this.syncRetryTimer);
             const client = this.client;
             this.client = null;

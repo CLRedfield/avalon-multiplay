@@ -10,7 +10,7 @@ const RoomManager = {
     latestGame: null,
     isLeaving: false,
     gameStartPending: false,
-    sessionKey: 'avalon_session_v5',
+    sessionKey: 'avalon_session_v6',
 
     _generatePlayerId() {
         return 'player_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
@@ -29,11 +29,11 @@ const RoomManager = {
         }
     },
 
-    _loadSession() {
+    _loadSession(keyName = this.sessionKey) {
         for (const key of ['sessionStorage', 'localStorage']) {
             try {
                 const storage = window[key] || (key === 'localStorage' ? localStorage : null);
-                const session = JSON.parse(storage?.getItem(this.sessionKey) || 'null');
+                const session = JSON.parse(storage?.getItem(keyName) || 'null');
                 if (session?.roomCode && session?.playerId) return session;
             } catch (_) { /* Fall through to the other store. */ }
         }
@@ -280,7 +280,13 @@ const RoomManager = {
     },
 
     async restoreSession(invite = null) {
-        const session = this._loadSession();
+        // Don't silently reopen a v5 lobby on a retired route after upgrading.
+        // An explicit old invitation can still recover its matching seat.
+        let session = this._loadSession();
+        if (MQTTBrokerConfig.alternatives.includes(invite?.broker)
+            && (session?.roomCode !== invite.code || session?.brokerUrl !== invite.broker)) {
+            session = this._loadSession('avalon_session_v5');
+        }
         if (!session?.roomCode || !session?.playerId) return null;
         if (invite && (invite.code !== session.roomCode ||
             (invite.broker && invite.broker !== session.brokerUrl))) return null;

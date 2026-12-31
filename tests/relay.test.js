@@ -43,6 +43,10 @@ test('independently reachable paths can share one signed room, even with differe
         socket.subscribe = (...args) => setTimeout(() => subscribe(...args), 100);
     });
     const phone = player(t, network, [0]);
+    host.context.localStorage.setItem('avalon_session_v5', JSON.stringify({
+        roomCode: 'ABCD', playerId: 'previous', brokerUrl: host.config.alternatives[2]
+    }));
+    assert.equal(await host.rm.restoreSession(), null);
     const code = await host.rm.createRoom('Host');
     assert.equal(host.config.defaultBroker, 'auto-v6');
     assert.equal(host.config.routes[0].url, 'wss://public.cloud.shiftr.io/');
@@ -63,10 +67,10 @@ test('host rejects an echo-only route and a denied SUBACK without dropping the w
     const host = player(t, network, [0, 1, 2], (index, socket) => {
         if (index === 1) socket.subscribe = (topics, opts, cb) => cb(null, [{ qos: 128 }]);
     });
-    // Every publication is visible only to the client that sent it.
+    // Deliver the host's own echo but not its challenge to the second client.
     const send = network[0].publish.bind(network[0]);
     network[0].publish = (topic, data, opts) => {
-        network[0].filter = (_, __, dest) => !dest.options.clientId.endsWith('p');
+        network[0].filter = (_, __, dest) => dest.options.clientId.length === 22;
         send(topic, data, opts);
     };
     const code = await host.rm.createRoom('Host');
@@ -136,4 +140,44 @@ test('complete socket loss restores the same seat and syncs a missed lobby updat
     assert.equal(guest.rm.playerId, id);
     assert.deepEqual([...guest.db.client.lineNames], ['ConnectMQ']);
     assert.equal(Object.keys(host.rm.latestPlayers).length, 2);
+});
+
+test('an isolated client cannot create a room even when it gets all its own messages', async t => {
+    const network = [new FakeBroker(), new FakeBroker(), new FakeBroker()];
+    const host = player(t, network, [0]);
+    const broker = network[0];
+    broker.filter = (_, __, socket) => socket.options.clientId.length === 22;
+    const creation = host.rm.createRoom('Host');
+    const rejected = assert.rejects(creation, /连接已关闭/);
+    await until(() => broker.sent.some(m => JSON.parse(m.payload).type === 'relay-test'));
+    await wait(250);
+    assert.equal(host.db.connected, false);
+    assert.equal(host.rm.currentRoom, null);
+    assert.equal(host.rm._loadSession(), null);
+    await host.db.disconnectRoom();
+    await rejected;
+    assert.equal(broker.clients.size, 0);
+});
+
+test('the previous single-server session remains recoverable through an explicit v5 invite', async t => {
+    const network = [new FakeBroker(), new FakeBroker(), new FakeBroker()];
+    const host = player(t, network, [0, 1, 2]);
+    const { config, rm, context, db } = host;
+    const old = config.alternatives[0];
+    config.defaultBroker = old;
+    context.mqtt.connect = (url, options) => {
+        assert.equal(url, old);
+        return network[0].connect(options);
+    };
+    const code = await rm.createRoom('Host');
+    const playerId = rm.playerId;
+    context.localStorage.setItem('avalon_session_v5', context.localStorage.getItem(rm.sessionKey));
+    context.localStorage.removeItem(rm.sessionKey);
+    await db.disconnectRoom();
+    config.defaultBroker = 'auto-v6';
+    assert.equal(await rm.restoreSession(), null);
+    await rm.restoreSession({code, broker: old});
+    assert.equal(rm.playerId, playerId);
+    assert.equal(db.brokerUrl, old);
+    assert.equal(config.getSelectedBroker(), 'auto-v6');
 });

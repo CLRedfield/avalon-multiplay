@@ -51,7 +51,7 @@ const App = {
             const roomParam = (params.get('room') || '').trim().toUpperCase();
             const brokerParam = params.get('broker');
             if (/^[A-Z0-9]{4}$/.test(roomParam)) {
-                const broker = MQTTBrokerConfig.alternatives.includes(brokerParam) ? brokerParam : null;
+                const broker = MQTTBrokerConfig.alternatives.includes(brokerParam) ? brokerParam : DEFAULT_BROKER;
                 this.invite = { code: roomParam, broker };
                 const codeInput = document.getElementById('room-code');
                 const joinBtn = document.getElementById('join-room-btn');
@@ -159,6 +159,14 @@ const App = {
         document.getElementById('create-room-btn').addEventListener('click', () => this.createRoom());
         document.getElementById('join-room-btn').addEventListener('click', () => this.joinRoom());
 
+        document.getElementById('room-code').addEventListener('paste', (event) => {
+            const text = event.clipboardData?.getData('text')?.normalize('NFKC') || '';
+            const code = text.match(/(?:[?&]room=|房间号\s*)[\s：:]*([A-Z0-9]{4})(?![A-Z0-9])/i)?.[1];
+            if (!code) return;
+            event.preventDefault();
+            event.target.value = code;
+            event.target.dispatchEvent(new Event('input', { bubbles: true }));
+        });
         document.getElementById('room-code').addEventListener('input', (event) => {
             event.target.value = event.target.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
             if (this.invite && this.invite.code !== event.target.value) this.clearInviteQueryFromUrl();
