@@ -1,0 +1,23 @@
+name: Cross-machine relay check
+on:
+  push:
+    branches: [test/avalon-cross-device]
+permissions:
+  contents: read
+jobs:
+  relay:
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [host, guest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund mqtt@5.15.2
+      - run: node tests/live-relay-check.js ${{ matrix.peer }}
