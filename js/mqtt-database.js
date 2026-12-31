@@ -10,7 +10,29 @@
     const PEER_TIMEOUT_MS = 20000;
     const PLAYER_GRACE_MS = 15000;
     const HOST_GRACE_MS = 60000;
-    // A full room can submit ten votes/readiness updates against the same version.
+    // Each player owns one submission per phase. The host validates the
+    // signed phase and the player's eligibility against its latest state.
+    const INDIVIDUAL_ACTIONS = new Set(['castVote', 'submitMissionCard', 'submitRoundSkill']);
+    function gameContext(game) {
+        return game?.gameId ? {
+            gameId: game.gameId, phase: game.phase, currentMission: game.currentMission,
+            selectionRevision: game.selectionRevision || 0
+        } : null;
+    }
+
+    function isReadyWrite(command) {
+        return command.type === 'mutation' && command.operation === 'set'
+            && typeof command.value === 'boolean'
+            && valuesEqual(command.path, ['players', command.senderPlayerId, 'isReady']);
+    }
+
+    function independentInput(command) {
+        return command.type === 'action' && command.action === 'join'
+            || !!command.context?.gameId && (isReadyWrite(command)
+                || (command.type === 'action' && INDIVIDUAL_ACTIONS.has(command.action)));
+    }
+
+    // Whole-room transactions still require compare-and-swap.
     const MAX_TRANSACTION_RETRIES = 16;
 
     function cloneValue(value) {
@@ -218,6 +240,8 @@
             this.commandQueue = Promise.resolve();
             this.messageQueue = Promise.resolve();
             this.peers = new Map();
+            this.receiveOrder = 0;
+            this.peerSignalOrder = new Map();
             this.offlineTimers = new Map();
             this.heartbeatTimer = null;
             this.syncPromise = null;
@@ -782,14 +806,17 @@
 
                 this.client.on('message', (topic, payload) => {
                     if (generation !== this.connectionGeneration) return;
+                    // Record arrival before the independent verification and command queues.
+                    // A slow sync must not erase a disconnect received after it.
+                    const order = ++this.receiveOrder;
                     // Liveness must not wait behind state publication acknowledgments.
                     if (topic === presenceTopic) {
-                        Promise.resolve().then(() => this._handlePresence(JSON.parse(payload.toString())))
+                        Promise.resolve().then(() => this._handlePresence(JSON.parse(payload.toString()), order))
                             .catch((error) => console.warn('[MQTT] Presence handling failed', error));
                         return;
                     }
                     this.messageQueue = this.messageQueue.then(() => {
-                        if (generation === this.connectionGeneration) return this._handleMessage(topic, payload);
+                        if (generation === this.connectionGeneration) return this._handleMessage(topic, payload, order);
                     }).catch((error) => {
                         console.warn('[MQTT] Message handling failed', error);
                     });
@@ -845,6 +872,7 @@
             clearTimeout(this.heartbeatTimer);
             this._clearOfflineTimers();
             this.peers.clear();
+            this.peerSignalOrder.clear();
             window.removeEventListener?.('online', this.wakeHandler);
             window.removeEventListener?.('pageshow', this.wakeHandler);
             if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.visibilityHandler);
@@ -1030,11 +1058,14 @@
         }
 
         async _sendMutationWithRetry(operation, path, value) {
+            const context = valuesEqual(path, ['players', this.playerId, 'isReady'])
+                ? gameContext(this.envelope?.room?.game) : null;
             for (let attempt = 0; attempt < MAX_TRANSACTION_RETRIES; attempt++) {
                 const response = await this._requestMutation({
                     operation,
                     path,
                     value,
+                    context,
                     baseVersion: this.envelope?.version || 0
                 });
 
@@ -1047,7 +1078,7 @@
             throw new Error('联机写入冲突过多，请重试');
         }
 
-        async _requestMutation({ operation, path, value, baseVersion }) {
+        async _requestMutation({ operation, path, value, baseVersion, context = null }) {
             if (!this.connected) {
                 throw new Error('未连接联机服务器');
             }
@@ -1064,6 +1095,7 @@
                 senderPublicSigningKey: this.publicSigningKey,
                 replyTopic: this._topic(`responses/${this.transportId}`),
                 baseVersion,
+                context,
                 operation,
                 path,
                 value: cloneValue(value),
@@ -1077,11 +1109,7 @@
             if (!this.connected) throw new Error('未连接联机服务器');
             if (!this.ready) throw new Error('正在恢复连接，请等待状态同步后重试');
 
-            const game = this.envelope?.room?.game;
-            const context = game?.gameId ? {
-                gameId: game.gameId, phase: game.phase,
-                currentMission: game.currentMission, selectionRevision: game.selectionRevision || 0
-            } : null;
+            const context = gameContext(this.envelope?.room?.game);
 
             let actionPayload = cloneValue(payload);
             if (options.sealToHost) {
@@ -1191,7 +1219,7 @@
             await this._publishRaw(this._topic(`private/${playerId}`), '', { qos: 1, retain: true });
         }
 
-        async _handleMessage(topic, payload) {
+        async _handleMessage(topic, payload, order = ++this.receiveOrder) {
             const generation = this.connectionGeneration;
             if (topic === this._topic('state')) {
                 if (!payload || payload.length === 0) {
@@ -1214,7 +1242,7 @@
                 const command = JSON.parse(payload.toString());
                 const generation = this.connectionGeneration;
                 const commandTask = this.commandQueue.then(() => {
-                    if (generation === this.connectionGeneration) return this._handleCommand(command);
+                    if (generation === this.connectionGeneration) return this._handleCommand(command, order);
                 });
                 this.commandQueue = commandTask.catch((error) => {
                     console.warn('[MQTT] Command handling failed', error);
@@ -1264,7 +1292,7 @@
 
             if (topic === this._topic('presence')) {
                 const presence = JSON.parse(payload.toString());
-                await this._handlePresence(presence);
+                await this._handlePresence(presence, order);
             }
         }
 
@@ -1390,7 +1418,7 @@
             return room;
         }
 
-        async _handleCommand(command) {
+        async _handleCommand(command, order = ++this.receiveOrder) {
             const generation = this.connectionGeneration;
             if (
                 !command
@@ -1423,7 +1451,7 @@
             }
 
             if (command.action === 'sync' && room.players?.[command.senderPlayerId] && !room.players[command.senderPlayerId].left) {
-                await this._setPeerOnline(command.senderPlayerId, command.senderTransportId);
+                await this._setPeerOnline(command.senderPlayerId, command.senderTransportId, order);
                 const value = this.hostSecrets?.gameId === room.game?.gameId
                     ? this.hostSecrets?.privateStates?.[command.senderPlayerId] : null;
                 const messages = value ? [{ playerId: command.senderPlayerId, value }] : [];
@@ -1436,7 +1464,10 @@
             }
 
             let response;
-            if (!joining && (this.envelope?.version || 0) !== command.baseVersion) {
+            const version = this.envelope?.version || 0;
+            const canRebase = independentInput(command) && Number.isSafeInteger(command.baseVersion)
+                && command.baseVersion > 0 && command.baseVersion <= version;
+            if (!canRebase && version !== command.baseVersion) {
                 response = {
                     protocol: PROTOCOL_VERSION,
                     requestId: command.requestId,
@@ -1457,11 +1488,7 @@
                         if (generation !== this.connectionGeneration || !this.connected) return;
                     } else if (command.type === 'action') {
                         if (!this.actionHandler) throw new Error('房主尚未加载游戏动作处理器');
-                        const game = currentRoom.game;
-                        const expected = game?.gameId ? {
-                            gameId: game.gameId, phase: game.phase,
-                            currentMission: game.currentMission, selectionRevision: game.selectionRevision || 0
-                        } : null;
+                        const expected = gameContext(currentRoom.game);
                         if (!valuesEqual(command.context || null, expected)) throw new Error('对局阶段已变化，请按当前界面重新操作');
                         if (room.players?.[command.senderPlayerId]?.left) throw new Error('你已离开房间');
                         let actionPayload = cloneValue(command.payload || {});
@@ -1479,6 +1506,10 @@
                         result = actionResult?.result || null;
                         if (!nextRoom) throw new Error(actionResult?.error || '动作未获允许');
                     } else {
+                        if (isReadyWrite(command) && command.context && (room.game?.phase !== 'night' ||
+                            !valuesEqual(command.context, gameContext(room.game)))) {
+                            throw new Error('准备阶段已变化，请按当前界面重新操作');
+                        }
                         nextRoom = command.operation === 'update'
                             ? updateAtPath(currentRoom, command.path || [], command.value || {})
                             : setAtPath(currentRoom, command.path || [], command.value);
@@ -1540,20 +1571,33 @@
 
         async _deliverResponse(command, record) {
             const generation = this.connectionGeneration;
-            // Retry publication too, even when the action itself was already durably committed.
+            // Keep state signatures and outgoing MQTT publishes ordered. A
+            // broker ACK for one seat need not hold up everyone else's input.
+            let publication;
             if (this.lastPublishedVersion !== this.envelope.version || this.envelope.signerPlayerId !== this.playerId) {
-                await this._publishState(this.envelope);
+                publication = await this._enqueueState(this.envelope);
             }
             if (generation !== this.connectionGeneration) return;
-            await Promise.all((record.privateMessages || []).map((message) => this.publishPrivate(
+            const envelope = cloneValue(this.envelope);
+            const delivery = this._confirmResponse(command, record, envelope, publication?.ack);
+            if (!independentInput(command)) return delivery;
+            delivery.catch((error) => {
+                // Same-ID retry will redeliver the persisted receipt and any missing state.
+                if (generation === this.connectionGeneration) console.warn('[MQTT] Confirmation interrupted', error);
+            });
+        }
+
+        async _confirmResponse(command, record, envelope, ack) {
+            const generation = this.connectionGeneration;
+            await Promise.all([ack, ...(record.privateMessages || []).map((message) => this.publishPrivate(
                 message.playerId, message.value, { retain: message.retain !== false }
-            )));
+            ))]);
             if (generation !== this.connectionGeneration) return;
             const body = {
                 protocol: PROTOCOL_VERSION, requestId: command.requestId,
                 ok: !!record.ok, conflict: !!record.conflict,
                 error: record.error || null, result: record.result || null,
-                envelope: cloneValue(this.envelope), signerPlayerId: this.playerId
+                envelope, signerPlayerId: this.playerId
             };
             const response = { ...body, signature: await this._signValue(body) };
             if (generation !== this.connectionGeneration) return;
@@ -1587,7 +1631,7 @@
             }) || null;
         }
 
-        async _handlePresence(presence) {
+        async _handlePresence(presence, order = ++this.receiveOrder) {
             const generation = this.connectionGeneration;
             if (presence?.type === 'discover' && presence.protocol === PROTOCOL_VERSION && presence.roomCode === this.roomCode) {
                 return this._replyToDiscovery();
@@ -1629,19 +1673,22 @@
                 return;
             }
 
+            if (order < (this.peerSignalOrder.get(presence.playerId) || 0)) return;
             if (presence.type === 'offline') {
+                this.peerSignalOrder.set(presence.playerId, order);
                 this._scheduleOffline(presence.playerId, presence.transportId);
                 return;
             }
             if (presence.type === 'heartbeat' && currentPlayer.transportId && presence.transportId !== currentPlayer.transportId) return;
             const previous = this.peers.get(presence.playerId);
             if (previous && presence.at < previous.at) return;
+            this.peerSignalOrder.set(presence.playerId, order);
             this.peers.set(presence.playerId, { at: presence.at, seenAt: Date.now(), transportId: presence.transportId });
             const pending = this.offlineTimers.get(presence.playerId);
             clearTimeout(pending?.timer);
             this.offlineTimers.delete(presence.playerId);
             if (room.host === this.playerId && (currentPlayer.connected === false || currentPlayer.transportId !== presence.transportId)) {
-                const task = this.commandQueue.then(() => this._setPeerOnline(presence.playerId, presence.transportId));
+                const task = this.commandQueue.then(() => this._setPeerOnline(presence.playerId, presence.transportId, order));
                 this.commandQueue = task.catch(() => undefined);
                 await task;
             }
@@ -1655,10 +1702,12 @@
             }
         }
 
-        async _setPeerOnline(playerId, transportId) {
+        async _setPeerOnline(playerId, transportId, order) {
             const room = this.envelope?.room;
             const player = room?.players?.[playerId];
             if (!player || player.left || room.host !== this.playerId) return;
+            if (order < (this.peerSignalOrder.get(playerId) || 0)) return;
+            this.peerSignalOrder.set(playerId, order);
             const pending = this.offlineTimers.get(playerId);
             clearTimeout(pending?.timer);
             this.offlineTimers.delete(playerId);
@@ -1750,6 +1799,11 @@
         }
 
         async _publishState(envelope) {
+            const publication = await this._enqueueState(envelope);
+            await publication?.ack;
+        }
+
+        async _enqueueState(envelope) {
             const generation = this.connectionGeneration;
             const signedEnvelope = await this._signEnvelope(envelope);
             if (generation !== this.connectionGeneration) return;
@@ -1757,8 +1811,14 @@
                 this.envelope = signedEnvelope;
                 this._persistCheckpoint();
             }
-            await this._publishRaw(this._topic('state'), JSON.stringify(signedEnvelope), { qos: 1, retain: true });
-            if (generation === this.connectionGeneration) this.lastPublishedVersion = envelope.version;
+            if (this.envelope?.version > envelope.version) return;
+            const ack = this._publishRaw(this._topic('state'), JSON.stringify(signedEnvelope), { qos: 1, retain: true })
+                .then(() => {
+                    if (generation === this.connectionGeneration) {
+                        this.lastPublishedVersion = Math.max(this.lastPublishedVersion || 0, envelope.version);
+                    }
+                });
+            return { ack };
         }
 
         _publishRaw(topic, payload, options) {

@@ -178,3 +178,83 @@ test('after a lobby handoff a new guest can discover the successor without a cac
     assert.equal(next.rm.hostId, guest.rm.playerId);
     assert.equal(Object.keys(next.rm.latestPlayers).length, 2);
 });
+
+test('same-round readiness is serialized once per seat without blocking on another seat’s PUBACK', async (t) => {
+    const broker = new FakeBroker();
+    const host = client(t, broker);
+    const guest = client(t, broker);
+    const code = await host.rm.createRoom('Host');
+    await guest.rm.joinRoom(code, 'Guest');
+    const ref = host.db.ref('rooms/' + code);
+    const game = { gameId: 'first', phase: 'night', currentMission: 0, selectionRevision: 0 };
+    await ref.update({ state: 'playing', game });
+    await until(() => guest.db.envelope.room.game?.gameId === 'first');
+    const before = host.db.envelope.version;
+    const original = host.db._publishRaw.bind(host.db);
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
+    t.after(release);
+    let queued = 0;
+    host.db.retryDelayMs = guest.db.retryDelayMs = 3500;
+    host.db._publishRaw = async (topic, payload, options) => {
+        if (topic.endsWith('/state') && ++queued === 1) {
+            await original(topic, payload, options);
+            return held;
+        }
+        return original(topic, payload, options);
+    };
+    const completed = Promise.all([host.rm.setReady(true), guest.rm.setReady(true)]);
+    try {
+        await until(() => queued === 2, 1500);
+        assert.equal(host.db.envelope.version, before + 2);
+        assert.ok(Object.values(host.db.envelope.room.players).every((p) => p.isReady));
+    } finally {
+        release();
+        await completed;
+    }
+    const submissions = broker.sent.filter((m) => m.topic.endsWith('/commands') && JSON.parse(m.payload).path?.[2] === 'isReady');
+    assert.equal(submissions.length, 1);
+    assert.equal(JSON.parse(submissions[0].payload).baseVersion, before);
+    assert.equal(guest.db.envelope.version, before + 2);
+    assert.equal(host.db.lastPublishedVersion, before + 2);
+    await ref.child('game').update({ gameId: 'second' });
+    const stale = await guest.db._requestMutation({
+        operation: 'set', path: ['players', guest.rm.playerId, 'isReady'], value: false,
+        baseVersion: before, context: game
+    });
+    assert.equal(stale.ok, false);
+    assert.match(stale.error, /准备阶段已变化/);
+    assert.equal(host.db.envelope.room.players[guest.rm.playerId].isReady, true);
+});
+
+test('a queued sync cannot cancel a newer disconnect, even when signature checks finish out of order', async (t) => {
+    const broker = new FakeBroker();
+    const host = client(t, broker);
+    const guest = client(t, broker);
+    const code = await host.rm.createRoom('Host');
+    await guest.rm.joinRoom(code, 'Guest');
+    const id = guest.rm.playerId;
+    const original = host.db._verifyCommand.bind(host.db);
+    let release;
+    let checking = false;
+    const held = new Promise((resolve) => { release = resolve; });
+    t.after(release);
+    host.db._verifyCommand = async (command, key) => {
+        if (command.action === 'sync') {
+            checking = true;
+            await held;
+        }
+        return original(command, key);
+    };
+    const resync = guest.db._synchronize();
+    await until(() => checking);
+    guest.db.client.drop();
+    await until(() => host.db.offlineTimers.has(id));
+    release();
+    await host.db.commandQueue;
+    assert.ok(host.db.offlineTimers.has(id));
+    guest.db.client.reconnect();
+    await until(() => guest.db.ready && !host.db.offlineTimers.has(id));
+    await resync;
+    assert.equal(host.db.envelope.room.players[id].connected, true);
+});

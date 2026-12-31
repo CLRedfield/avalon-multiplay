@@ -863,19 +863,13 @@ window.onPlayersChange = (players) => {
         UI.renderLobbyPlayers(players);
     }
 
-    if (GameManager.gameData) {
-        if (GameManager.gameData.phase === 'night' && RoomManager.isHost) {
-            const active = GameManager.getActivePlayerIds(GameManager.gameData);
-            if (active.length > 0 && active.every((id) => players[id]?.isReady)) {
-                database.sendAction('reconcilePresence', {}).catch(() => undefined);
-            }
-        }
-        window.onGameChange(GameManager.gameData);
-    }
+    if (GameManager.gameData) window.onGameChange(GameManager.gameData);
 
     if (document.getElementById('player-notes-dialog')?.open) UI.renderPlayerNotes();
 
     if (RoomManager.isHost && RoomManager.roomState === 'playing' && GameManager.gameData) {
+        if (GameManager.gameData.phase === 'night' &&
+            GameManager.getActivePlayerIds().some((id) => !players[id]?.isReady)) return;
         database.sendAction('reconcilePresence', {}).catch(() => undefined);
     }
 };
