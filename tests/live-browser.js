@@ -28,6 +28,7 @@ async function test() {
         await page.goto(site);
         await page.waitForFunction(() => typeof App !== 'undefined' && !App.sessionRestorePending);
         console.log('Game loaded', await page.evaluate(() => document.querySelector('script[src*="mqtt-config"]').src));
+        assert.ok(await page.evaluate(() => !!window.MqttRelay && MQTTBrokerConfig.getSelectedBroker() === 'auto-v6'));
         if (host) {
             await page.fill('#player-name', 'QA-host');
             await page.click('#create-room-btn');
@@ -45,12 +46,19 @@ async function test() {
             const code = invite.searchParams.get('room');
             assert.match(code, /^[A-Z0-9]{4}$/);
             dest.search = invite.search;
-            if (peer === 'manual') {
+            if (peer === 'guest') {
+                await page.evaluate(url => {
+                    const clipboardData = new DataTransfer();
+                    clipboardData.setData('text/plain', url);
+                    document.querySelector('#room-code').dispatchEvent(new ClipboardEvent('paste', {clipboardData, cancelable: true}));
+                }, dest.href);
+            } else if (peer === 'manual') {
                 await page.fill('#room-code', code.toLowerCase());
             } else {
                 await page.goto(dest.href);
             }
             assert.equal(await page.inputValue('#room-code'), code);
+            await page.waitForFunction(() => !App.sessionRestorePending);
             await page.fill('#player-name', 'QA-' + peer);
             await page.click('#join-room-btn');
             await page.waitForSelector('#lobby-view.active');
@@ -77,6 +85,18 @@ async function test() {
             assert.equal(await page.evaluate(() => RoomManager.playerId), id);
             assert.ok(await page.evaluate(() => !!GameManager.getMyRole()?.id));
             console.log('Seat and card after refresh OK');
+        }
+        if (peer === 'guest') {
+            const paths = await page.evaluate(() => database.client.lineNames);
+            if (paths.length > 1) {
+                // Test a real path failure without bringing down other clients.
+                await page.evaluate(() => {
+                    const path = database.client.paths.find(p => p.ready);
+                    path.socket.stream.destroy();
+                });
+                await page.waitForFunction(count => database.client.lineNames.length < count && database.ready, paths.length);
+                console.log('Single path lost, still connected', await page.evaluate(() => database.client.lineNames));
+            }
         }
         await page.click('#ready-btn');
         await page.waitForFunction(() => GameManager.gameData?.phase && GameManager.gameData.phase !== 'night', null, {timeout: 40000});
