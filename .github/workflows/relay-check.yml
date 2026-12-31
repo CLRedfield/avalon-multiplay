@@ -1,11 +1,23 @@
-name: Cross-machine relay check
+name: Cross-machine browser check
 on:
   push:
     branches: [test/avalon-cross-device]
 permissions:
   contents: read
 jobs:
-  relay:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: grep -nE 'brokerForCode|BROKER_ALTERNATIVES|mqtt-config|defaultBroker|mqtt-database.js|setSelectedBroker|broker.emqx|avalon-multiplay/v5|\.connectForRoom\(' tests/*.js tests/helpers/*.js || true
+      - run: node --test tests/*.test.js
+  browser:
     strategy:
       fail-fast: false
       matrix:
@@ -19,5 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install --no-save --ignore-scripts --no-audit --no-fund mqtt@5.15.2
-      - run: node tests/live-relay-check.js ${{ matrix.peer }}
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund mqtt@5.15.2 playwright-core@1.57.0
+      - run: |
+          python3 -m http.server 4173 --bind 127.0.0.1 >/dev/null 2>&1 &
+          node tests/live-browser.js ${{ matrix.peer }}
