@@ -8,13 +8,19 @@ const root = 'avalon-multiplay/check/' + process.env.GITHUB_RUN_ID + '/' + proce
 const site = process.env.LIVE_URL || 'http://127.0.0.1:4173/';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function test() {
-    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: host ? [] : ['--host-resolver-rules=MAP broker.connectmq.com ~NOTFOUND, MAP broker.emqx.io ~NOTFOUND'] });
+    const blocked = {
+        phone: ['broker.connectmq.com', 'broker.emqx.io'],
+        backup: ['public.cloud.shiftr.io', 'broker.emqx.io'],
+        manual: ['public.cloud.shiftr.io']
+    }[peer] || [];
+    const args = blocked.length ? ['--host-resolver-rules=' + blocked.map(h => 'MAP ' + h + ' ~NOTFOUND').join(', ')] : [];
+    const browser = await chromium.launch({ channel: 'chrome', headless: true, args });
     const page = await browser.newPage(host ? {} : {isMobile: true, hasTouch: true, viewport: {width: 393,height: 851}});
     page.setDefaultTimeout(30000);
     page.on('pageerror', error => console.log('page error', error.message));
     page.on('console', msg => { if (['error','warning'].includes(msg.type())) console.log(msg.text().slice(0,160)); });
     const exchange = mqtt.connect('wss://broker.connectmq.com:8084/mqtt', { connectTimeout: 12000, reconnectPeriod: 0 });
-    let signal, announced, timer;
+    let signal, timer;
     try {
         await once(exchange, 'connect');
         await exchange.subscribeAsync(root + (host ? '/ack' : '/invite'));
@@ -39,34 +45,45 @@ async function test() {
             const code = invite.searchParams.get('room');
             assert.match(code, /^[A-Z0-9]{4}$/);
             dest.search = invite.search;
-            await page.goto(dest.href);
+            if (peer === 'manual') {
+                await page.fill('#room-code', code.toLowerCase());
+            } else {
+                await page.goto(dest.href);
+            }
             assert.equal(await page.inputValue('#room-code'), code);
-            await page.fill('#player-name', 'QA-guest');
+            await page.fill('#player-name', 'QA-' + peer);
             await page.click('#join-room-btn');
             await page.waitForSelector('#lobby-view.active');
             console.log('Joined via', await page.textContent('#lobby-connection-message'));
         }
-        await page.waitForFunction(() => Object.keys(RoomManager.latestPlayers).length === 2, null, {timeout: 85000});
-        console.log('Two seats', await page.evaluate(() => [database.envelope.version, database.client.lineNames, Object.values(RoomManager.latestPlayers).map(p => p.name)]));
-        if (!host) {
-            assert.deepEqual(await page.evaluate(() => database.client.lineNames), ['Shiftr']);
+        if (peer === 'phone') assert.deepEqual(await page.evaluate(() => database.client.lineNames), ['Shiftr']);
+        if (peer === 'backup') assert.deepEqual(await page.evaluate(() => database.client.lineNames), ['ConnectMQ']);
+        await page.waitForFunction(() => Object.keys(RoomManager.latestPlayers).length === 5, null, {timeout: 90000});
+        console.log('Five seats', await page.evaluate(() => [database.envelope.version, database.client.lineNames, Object.values(RoomManager.latestPlayers).map(p => p.name)]));
+        clearInterval(timer);
+        if (host) {
+            await wait(1500);
+            await page.click('#start-game-btn');
+        }
+        await page.waitForSelector('#game-view.active');
+        await page.waitForSelector('#ready-btn');
+        assert.ok(await page.evaluate(() => !!GameManager.getMyRole()?.id));
+        console.log('Received private card OK');
+        if (peer === 'phone') {
             const id = await page.evaluate(() => RoomManager.playerId);
             await page.reload();
-            await page.waitForSelector('#lobby-view.active');
-            assert.equal(await page.evaluate(() => RoomManager.playerId),id);
-            await page.evaluate(() => RoomManager.setReady(true));
-            console.log('Seat and command after refresh OK');
-            await wait(2500);
-            await page.evaluate(() => RoomManager.leaveRoom());
-        } else {
-            clearInterval(timer);
-            await page.waitForFunction(() => Object.values(RoomManager.latestPlayers).some(p=>p.name==='QA-guest' && p.isReady));
-            await page.waitForFunction(() => Object.keys(RoomManager.latestPlayers).length === 1);
-            console.log('Signed guest action and departure OK');
-            await page.evaluate(() => RoomManager.leaveRoom());
+            await page.waitForSelector('#game-view.active');
+            await page.waitForSelector('#ready-btn');
+            assert.equal(await page.evaluate(() => RoomManager.playerId), id);
+            assert.ok(await page.evaluate(() => !!GameManager.getMyRole()?.id));
+            console.log('Seat and card after refresh OK');
         }
+        await page.click('#ready-btn');
+        await page.waitForFunction(() => GameManager.gameData?.phase && GameManager.gameData.phase !== 'night', null, {timeout: 40000});
+        console.log('All ready', await page.evaluate(() => [database.envelope.version, GameManager.gameData.phase]));
+        await wait(1500);
     } catch(e) {
-        console.log('Last status', await page.evaluate(() => [document.querySelector('#broker-status')?.textContent.trim(), window.database?.connectionStatus?.message, window.database?.client?.lineNames]).catch(()=>null));
+        console.log('Last status', await page.evaluate(() => [document.querySelector('#broker-status')?.textContent.trim(), window.database?.connectionStatus?.message, window.database?.client?.lineNames, Object.keys(window.RoomManager?.latestPlayers || {}).length, window.database?.envelope?.version, window.database?.envelope?.room?.game?.phase]).catch(()=>null));
         throw e;
     } finally {
         clearInterval(timer);

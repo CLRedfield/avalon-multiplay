@@ -15,13 +15,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: grep -nE 'brokerForCode|BROKER_ALTERNATIVES|mqtt-config|defaultBroker|mqtt-database.js|setSelectedBroker|broker.emqx|avalon-multiplay/v5|\.connectForRoom\(' tests/*.js tests/helpers/*.js || true
       - run: node --test tests/*.test.js
   browser:
     strategy:
       fail-fast: false
       matrix:
-        peer: [host, guest]
+        peer: [host, phone, backup, manual, guest]
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
