@@ -133,7 +133,7 @@ const UI = {
         const lobby = document.getElementById('lobby-network');
         if (lobby) {
             lobby.dataset.state = state || 'idle';
-            const label = database.brokerUrl ? MQTTBrokerConfig.getBrokerLabel(database.brokerUrl) : '';
+            const label = database.client?.lineNames?.join(' / ') || (database.brokerUrl ? MQTTBrokerConfig.getBrokerLabel(database.brokerUrl) : '');
             document.getElementById('lobby-connection-message').textContent =
                 label && state === 'connected' ? label + ' · ' + message : message || '';
             document.getElementById('lobby-reconnect').hidden = !['waiting', 'offline', 'error', 'connecting'].includes(state);

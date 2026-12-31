@@ -10,7 +10,7 @@ const RoomManager = {
     latestGame: null,
     isLeaving: false,
     gameStartPending: false,
-    sessionKey: 'avalon_session_v5',
+    sessionKey: 'avalon_session_v6',
 
     _generatePlayerId() {
         return 'player_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
@@ -29,11 +29,11 @@ const RoomManager = {
         }
     },
 
-    _loadSession() {
+    _loadSession(keyName = this.sessionKey) {
         for (const key of ['sessionStorage', 'localStorage']) {
             try {
                 const storage = window[key] || (key === 'localStorage' ? localStorage : null);
-                const session = JSON.parse(storage?.getItem(this.sessionKey) || 'null');
+                const session = JSON.parse(storage?.getItem(keyName) || 'null');
                 if (session?.roomCode && session?.playerId) return session;
             } catch (_) { /* Fall through to the other store. */ }
         }
@@ -136,26 +136,20 @@ const RoomManager = {
         this.playerName = playerName;
         this.playerId = this._generatePlayerId();
         this.isHost = true;
-        const preferred = MQTTBrokerConfig.getSelectedBroker();
-        const candidates = [preferred, ...MQTTBrokerConfig.alternatives.filter((url) => url !== preferred)];
+        const broker = MQTTBrokerConfig.getSelectedBroker();
         let roomCode;
-        // Fail over only before publishing a room. A live game never changes brokers.
-        for (const broker of candidates) {
-            try {
-                for (let i = 0; i < 4; i++) {
-                    const code = MQTTBrokerConfig.createCode(broker);
-                    await database.connectForRoom(code, this.playerId, broker, 'create');
-                    if (!(await database.ref('rooms/' + code).once('value')).exists()) {
-                        roomCode = code;
-                        break;
-                    }
-                }
-                if (roomCode) break;
-            } catch (error) {
-                if (error.code !== 'BROKER_UNAVAILABLE') throw error;
+        for (let i = 0; i < 4; i++) {
+            const code = MQTTBrokerConfig.createCode();
+            await database.connectForRoom(code, this.playerId, broker, 'create');
+            if (!(await database.ref('rooms/' + code).once('value')).exists()) {
+                roomCode = code;
+                break;
             }
         }
-        if (!roomCode) throw new Error('联机节点均不可用，请检查网络或切换 Wi-Fi / 移动数据后重试');
+        if (!roomCode) {
+            await database.disconnectRoom();
+            throw new Error('房间号冲突，请重新创建');
+        }
 
         this.currentRoom = roomCode;
         this.hostId = this.playerId;
@@ -205,7 +199,7 @@ const RoomManager = {
         this.currentRoom = roomCode;
 
         const broker = MQTTBrokerConfig.alternatives.includes(inviteBroker) ? inviteBroker
-            : MQTTBrokerConfig.brokerForCode(roomCode) || MQTTBrokerConfig.getSelectedBroker();
+            : MQTTBrokerConfig.getSelectedBroker();
         await database.connectForRoom(roomCode, this.playerId, broker, 'join');
         const roomRef = database.ref('rooms/' + roomCode);
         const initialSnapshot = await roomRef.once('value');
@@ -286,7 +280,13 @@ const RoomManager = {
     },
 
     async restoreSession(invite = null) {
-        const session = this._loadSession();
+        // Don't silently reopen a v5 lobby on a retired route after upgrading.
+        // An explicit old invitation can still recover its matching seat.
+        let session = this._loadSession();
+        if (MQTTBrokerConfig.alternatives.includes(invite?.broker)
+            && (session?.roomCode !== invite.code || session?.brokerUrl !== invite.broker)) {
+            session = this._loadSession('avalon_session_v5');
+        }
         if (!session?.roomCode || !session?.playerId) return null;
         if (invite && (invite.code !== session.roomCode ||
             (invite.broker && invite.broker !== session.brokerUrl))) return null;

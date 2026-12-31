@@ -71,39 +71,25 @@ test('simultaneous clients get exactly nine guest seats even with no retained ro
     assert.equal(host.db.envelope.version, 10);
 });
 
-test('room code selects the working node when the first broker rejects a subscription', async (t) => {
+test('legacy invites can still select their original broker, without changing the new default', async (t) => {
     const broker = new FakeBroker();
     const host = client(t, broker);
     const guest = client(t, broker);
-    const { alternatives } = host.config;
-    const attempted = [];
-    host.context.mqtt.connect = (url, options) => {
-        attempted.push(url);
-        const socket = broker.connect(options);
-        if (url === alternatives[0]) socket.subscribe = (topics, opts, cb) => cb(null, [{ qos: 128 }]);
-        return socket;
-    };
-    guest.config.setSelectedBroker(alternatives[3]);
+    const original = guest.config.getSelectedBroker();
+    const other = host.config.alternatives[1];
+    host.config.defaultBroker = other;
     const code = await host.rm.createRoom('host');
-    assert.deepEqual(attempted, [alternatives[0], alternatives[1]]);
-    assert.equal(host.config.brokerForCode(code), alternatives[1]);
-    await guest.rm.joinRoom(code, 'guest');
-    assert.equal(guest.db.brokerUrl, alternatives[1]);
+    await guest.rm.joinRoom(code, 'guest', other);
+    assert.equal(guest.db.brokerUrl, other);
+    assert.equal(guest.config.getSelectedBroker(), original);
     assert.equal(broker.clients.size, 2);
-    for (const node of alternatives) {
-        for (let i = 0; i < 64; i++) {
-            const generated = host.config.createCode(node);
-            assert.equal(generated.length, 4);
-            assert.equal(guest.config.brokerForCode(generated), node);
-        }
-    }
 });
 
 test('publishing without any inbound echo cannot masquerade as a working host', async (t) => {
     const broker = new FakeBroker();
     const host = client(t, broker);
     broker.filter = () => false;
-    await assert.rejects(host.rm.createRoom('host'), /节点均不可用/);
+    await assert.rejects(host.rm.createRoom('host'), /无法收发房间消息/);
     assert.equal(broker.clients.size, 0);
     assert.equal(broker.retained.size, 0);
     assert.equal(host.rm._loadSession(), null);
@@ -136,8 +122,8 @@ test('a new invitation wins over a different saved game and node, even without w
     assert.equal(guest.rm._loadSession().playerId, 'previous');
     assert.equal(broker.clients.size, 0);
     guest.context.localStorage.setItem = () => { throw new Error('read only'); };
-    guest.config.setSelectedBroker(other);
-    assert.equal(guest.config.getSelectedBroker(), other);
+    assert.equal(guest.config.getSelectedBroker(), guest.config.defaultBroker);
+    assert.match(guest.config.createCode(), /^[A-Z0-9]{4}$/);
 });
 
 test('a refreshed guest reuses its signed seat after broker cache loss; a late close cannot erase a new connection', async (t) => {
