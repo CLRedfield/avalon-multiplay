@@ -12,6 +12,7 @@ const BROKER_ALTERNATIVES = [
 const MQTTBrokerConfig = {
     defaultBroker: DEFAULT_BROKER,
     alternatives: BROKER_ALTERNATIVES,
+    relay: 'https://avalon-clredfield.floot.app',
     routes: [
         // Public demo credentials published at https://shiftr.io/try/
         { name: 'Shiftr', url: 'wss://public.cloud.shiftr.io/', options: { username: 'public', password: 'public' } },

@@ -1,6 +1,6 @@
 # Avalon Multiplay
 
-浏览器多人阿瓦隆。项目是纯静态页面，不需要 Firebase、腾讯云或自建数据库；联机通过公共 MQTT WebSocket Broker 转发房间消息，由房主浏览器串行处理游戏状态。
+浏览器多人阿瓦隆。游戏页面由 GitHub Pages 提供，房主浏览器处理游戏状态。独立的实时中转和公共 MQTT 线路并行转发消息。
 
 ## 本地运行
 
@@ -80,14 +80,17 @@ python -m http.server 8000 --bind 127.0.0.1
 
 队长组队和选择放逐目标时，点击只更新本地草稿，不逐次发送网络请求；确认后一次性提交完整提案并进入投票。提交期间不能重复确认，失败后保留草稿供重试；掉线、离场或被放逐的目标会从草稿中移除。刷新页面会清空尚未提交的选择。
 
-## 公共联机服务器
+## 联机线路
 
 新版首页显示“自动多线联机 · 跨设备”。请所有人刷新页面，由房主新建一间房。四位房间号、分享链接和整段邀请文字都能粘贴到房间号输入框。
 
-新房间优先使用 Shiftr 的标准 HTTPS 端口，同时尝试另外两条线路。配置见 `js/mqtt-config.js`。
+新房间在 443 端口使用阿瓦隆中转和 Shiftr，同时尝试另外两条线路。配置见 `js/mqtt-config.js`。首页的[检测联机](network.html)会为阿瓦隆中转建立两条独立连接，检测 HTTPS、中转订阅和双向消息。检测不读取游戏存档。该线路不可用时游戏仍会尝试其他线路。
 
-| 线路 | WSS 地址 |
+阿瓦隆中转通过 HTTPS 发送、WSS 接收消息，客户端按顺序批量发送，较大的快照会分片，收齐后再验签。服务不持久化消息。代码位于 `relay/endpoints/`，部署在独立的 Floot 项目中，推送 GitHub Pages 不会自动更新服务端。迁移时同时更新中转地址、服务端允许的网页来源和联机检测地址。服务依赖 `@floot/realtime` 与 Zod，使用 Floot 托管额度。默认允许原 GitHub Pages、中转自己的页面、开发预览及本机 8000 端口。
+
+| 线路 | 服务地址 |
 | --- | --- |
+| 阿瓦隆 443 | `https://avalon-clredfield.floot.app/_api/relay` 和 `wss://realtime.floot.com` |
 | Shiftr | `wss://public.cloud.shiftr.io/` |
 | ConnectMQ | `wss://broker.connectmq.com:8084/mqtt` |
 | EMQX | `wss://broker.emqx.io:8084/mqtt` |

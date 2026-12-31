@@ -709,9 +709,9 @@
 
             await this.disconnectRoom();
 
-            if (typeof mqtt === 'undefined' || typeof mqtt.connect !== 'function') {
-                throw new Error('MQTT.js 加载失败，请检查网络后刷新页面');
-            }
+            const mqttTransport = typeof mqtt !== 'undefined' && typeof mqtt.connect === 'function' ? mqtt : null;
+            const relay = multi && window.AvalonRelay;
+            if (!mqttTransport && !relay) throw new Error('联机组件加载失败，请刷新网页');
 
             this.roomCode = normalizedRoomCode;
             this.playerId = playerId;
@@ -783,9 +783,20 @@
                 const topics = { state: stateTopic, command: commandTopic, response: responseTopic,
                     presence: presenceTopic, private: privateTopic };
                 const checkHost = intent === 'create' || this.envelope?.room?.host === this.playerId;
-                this.client = multi
-                    ? new window.MqttRelay(mqtt, MQTTBrokerConfig.routes, options, topics, checkHost)
-                    : mqtt.connect(selectedBroker, options);
+                if (multi) {
+                    const routes = mqttTransport ? [...MQTTBrokerConfig.routes] : [];
+                    if (relay) routes.unshift({ name: '阿瓦隆 443', url: MQTTBrokerConfig.relay });
+                    // All paths use the same challenge, room topics, signed envelopes and deduplication.
+                    // Leaving one path must not publish a last will for the entire seat.
+                    const transport = {
+                        connect: (url, settings) => url === MQTTBrokerConfig.relay
+                            ? relay.connect(url, { will: { topic: presenceTopic } })
+                            : mqttTransport.connect(url, settings)
+                    };
+                    this.client = new window.MqttRelay(transport, routes, options, topics, checkHost);
+                } else {
+                    this.client = mqttTransport.connect(selectedBroker, options);
+                }
 
                 this.client.on('pathAdded', () => {
                     if (generation !== this.connectionGeneration) return;

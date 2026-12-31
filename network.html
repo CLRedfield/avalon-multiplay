@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>检测联机 · 阿瓦隆</title>
+    <style>
+        *{box-sizing:border-box}
+        body{margin:0;background:#f5f3ed;color:#242b3a;font:16px/1.65 system-ui,sans-serif}
+        main{width:min(92%,28rem);margin:10vh auto;padding:1.6rem;background:white;border:1px solid #e1dcd1;border-radius:1.25rem}
+        small{letter-spacing:.15em;color:#84561d;font-weight:bold}
+        h1{font-size:1.55rem;margin:.35em 0 .75em}
+        ol{padding:0;list-style:none}
+        li{display:flex;align-items:center;justify-content:space-between;gap:.6rem;border-bottom:1px solid #eeeae4;padding:.65rem 0}
+        output{color:#736f66;font-size:.9rem}
+        [data-done]{color:#116443}
+        [data-error]{color:#a83622}
+        p{font-size:.95rem;min-height:3.5em}
+        button,a{display:block;width:100%;color:#243650;text-align:center;padding:.72rem;font:inherit;cursor:pointer}
+        button{background:#253d61;color:white;border:0;border-radius:.7rem}
+        button:disabled{background:#647089;cursor:wait}
+    </style>
+</head>
+<body>
+<main>
+    <small>AVALON · 443</small>
+    <h1>检测联机</h1>
+    <ol>
+        <li>访问中转服务<output>待检测</output></li>
+        <li>连接实时频道<output>待检测</output></li>
+        <li>双向收发消息<output>待检测</output></li>
+    </ol>
+    <p role="status" id="info">正在建立两个独立的测试连接…</p>
+    <button id="retry" disabled>检测中…</button>
+    <a href="./">返回阿瓦隆</a>
+</main>
+<script src="js/mqtt-config.js?v=20261231-4"></script>
+<script src="js/relay-client.js?v=20261231-4"></script>
+<script src="js/network-check.js?v=20261231-4"></script>
+</body>
+</html>
