@@ -8,7 +8,7 @@ const root = 'avalon-multiplay/check/' + process.env.GITHUB_RUN_ID + '/' + proce
 const site = process.env.LIVE_URL || 'http://127.0.0.1:4173/';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function test() {
-    const browser = await chromium.launch({ channel: 'chrome', headless: true });
+    const browser = await chromium.launch({ channel: 'chrome', headless: true, args: host ? [] : ['--host-resolver-rules=MAP broker.connectmq.com ~NOTFOUND, MAP broker.emqx.io ~NOTFOUND'] });
     const page = await browser.newPage(host ? {} : {isMobile: true, hasTouch: true, viewport: {width: 393,height: 851}});
     page.setDefaultTimeout(30000);
     page.on('pageerror', error => console.log('page error', error.message));
@@ -49,13 +49,14 @@ async function test() {
         await page.waitForFunction(() => Object.keys(RoomManager.latestPlayers).length === 2, null, {timeout: 85000});
         console.log('Two seats', await page.evaluate(() => [database.envelope.version, database.client.lineNames, Object.values(RoomManager.latestPlayers).map(p => p.name)]));
         if (!host) {
+            assert.deepEqual(await page.evaluate(() => database.client.lineNames), ['Shiftr']);
             const id = await page.evaluate(() => RoomManager.playerId);
             await page.reload();
             await page.waitForSelector('#lobby-view.active');
             assert.equal(await page.evaluate(() => RoomManager.playerId),id);
             await page.evaluate(() => RoomManager.setReady(true));
             console.log('Seat and command after refresh OK');
-            await wait(1500);
+            await wait(2500);
             await page.evaluate(() => RoomManager.leaveRoom());
         } else {
             clearInterval(timer);

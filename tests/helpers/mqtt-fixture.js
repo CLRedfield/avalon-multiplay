@@ -83,7 +83,7 @@ class FakeClient extends EventEmitter {
         this.connected = false;
         this.emit('offline');
         this.emit('close');
-        this.broker.publish(this.options.will.topic, this.options.will.payload, this.options.will);
+        if (this.options.will) this.broker.publish(this.options.will.topic, this.options.will.payload, this.options.will);
     }
 
     reconnect() {
@@ -133,9 +133,13 @@ function createContext(fakeBroker) {
     return context;
 }
 
-function loadAdapter(context) {
+function loadAdapter(context, { multi = false } = {}) {
     const projectRoot = path.resolve(__dirname, '../..');
     vm.runInContext(fs.readFileSync(path.join(projectRoot, 'js', 'mqtt-config.js'), 'utf8'), context);
+    vm.runInContext(fs.readFileSync(path.join(projectRoot, 'js', 'mqtt-relay.js'), 'utf8'), context);
+    // A single fake broker models a v5 transport (including its retained
+    // topics and last will). The relay suite supplies independent brokers.
+    if (!multi) context.window.MQTTBrokerConfig.defaultBroker = context.window.BROKER_ALTERNATIVES[0];
     vm.runInContext(fs.readFileSync(path.join(projectRoot, 'js', 'mqtt-database.js'), 'utf8'), context);
     return context.window.MqttDatabaseAdapter;
 }

@@ -22,7 +22,7 @@ const App = {
 
     init() {
         this.restoreSavedNickname();
-        this.setupBrokerSelector();
+        this.setupConnectionStatus();
         this.applyInviteFromUrl();
         this.bindEvents();
         Workshop.init();
@@ -90,20 +90,11 @@ const App = {
         } catch (_) { /* Sandboxed previews may disallow replaceState. */ }
     },
 
-    updateBrokerSummaryLabel(brokerUrl = MQTTBrokerConfig.getSelectedBroker()) {
-        const summaryLabel = document.getElementById('broker-summary-label');
-        if (summaryLabel) {
-            summaryLabel.textContent = `（${MQTTBrokerConfig.getBrokerLabel(brokerUrl)}）`;
-        }
-    },
-
     setHomeActionsBusy(isBusy) {
         const createButton = document.getElementById('create-room-btn');
         const joinButton = document.getElementById('join-room-btn');
-        const brokerSelect = document.getElementById('broker-select');
         if (createButton) createButton.disabled = isBusy;
         if (joinButton) joinButton.disabled = isBusy;
-        if (brokerSelect) brokerSelect.disabled = isBusy;
         for (const id of ['player-name', 'room-code', 'resume-btn', 'forget-btn']) {
             const el = document.getElementById(id);
             if (el) el.disabled = isBusy;
@@ -124,27 +115,7 @@ const App = {
         }
     },
 
-    setupBrokerSelector() {
-        const select = document.getElementById('broker-select');
-        if (!select) return;
-
-        select.innerHTML = '';
-        MQTTBrokerConfig.alternatives.forEach((brokerUrl) => {
-            const option = document.createElement('option');
-            option.value = brokerUrl;
-            option.textContent = MQTTBrokerConfig.getBrokerLabel(brokerUrl);
-            select.appendChild(option);
-        });
-        const current = MQTTBrokerConfig.getSelectedBroker();
-        select.value = current;
-        this.updateBrokerSummaryLabel(current);
-
-        select.addEventListener('change', () => {
-            const selected = MQTTBrokerConfig.setSelectedBroker(select.value);
-            this.updateBrokerSummaryLabel(selected);
-            UI.updateBrokerStatus('idle', `已选择 ${MQTTBrokerConfig.getBrokerLabel(selected)}`);
-        });
-
+    setupConnectionStatus() {
         window.addEventListener('avalon-broker-status', (event) => {
             const detail = event.detail || {};
             UI.updateBrokerStatus(detail.state, detail.message);
@@ -191,8 +162,7 @@ const App = {
         document.getElementById('room-code').addEventListener('input', (event) => {
             event.target.value = event.target.value.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
             if (this.invite && this.invite.code !== event.target.value) this.clearInviteQueryFromUrl();
-            const node = MQTTBrokerConfig.brokerForCode(event.target.value);
-            UI.updateBrokerStatus('idle', node ? '将通过 ' + MQTTBrokerConfig.getBrokerLabel(node) + ' 加入房间' : '请输入 4 位房间号');
+            UI.updateBrokerStatus('idle', event.target.value.length === 4 ? '将自动寻找房主的可用线路' : '请输入 4 位房间号');
         });
 
         document.getElementById('player-name').addEventListener('keypress', (event) => {
@@ -477,8 +447,8 @@ const App = {
             UI.showView('lobby');
             UI.renderLobbyPlayers(RoomManager.latestPlayers);
             this.updateLobbyPanels();
-            const fallback = database.brokerUrl !== MQTTBrokerConfig.getSelectedBroker();
-            UI.showToast(fallback ? '已切换到 ' + MQTTBrokerConfig.getBrokerLabel(database.brokerUrl) + ' · 房间 ' + code : '房间已创建: ' + code);
+            UI.updateBrokerStatus('connected', '等待好友加入，请保持前台');
+            UI.showToast('房间已创建 · ' + code);
         } catch (error) {
             RoomManager._cleanup(false);
             UI.updateBrokerStatus('error', '创建失败 · ' + error.message);
@@ -564,7 +534,8 @@ const App = {
         url.hash = '';
         url.searchParams.set('room', RoomManager.currentRoom);
         const broker = database.brokerUrl || MQTTBrokerConfig.getSelectedBroker();
-        if (broker) url.searchParams.set('broker', broker);
+        if (MQTTBrokerConfig.alternatives.includes(broker)) url.searchParams.set('broker', broker);
+        else url.searchParams.set('v', '20261231-3');
         return url.toString();
     },
 
@@ -572,7 +543,7 @@ const App = {
         const code = RoomManager.currentRoom;
         if (!code) return;
         const inviteUrl = this.buildInviteUrl();
-        const shareText = `来玩阿瓦隆！房间号 ${code}，点击链接自动对齐服务器直接进房：${inviteUrl}`;
+        const shareText = `来玩阿瓦隆！房间号 ${code}，点击链接填写昵称加入 ${inviteUrl}`;
         try {
             await this.copyTextToClipboard(shareText);
             UI.showToast('已复制邀请链接，可直接发到群里！', 4000);

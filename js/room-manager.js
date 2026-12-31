@@ -136,26 +136,20 @@ const RoomManager = {
         this.playerName = playerName;
         this.playerId = this._generatePlayerId();
         this.isHost = true;
-        const preferred = MQTTBrokerConfig.getSelectedBroker();
-        const candidates = [preferred, ...MQTTBrokerConfig.alternatives.filter((url) => url !== preferred)];
+        const broker = MQTTBrokerConfig.getSelectedBroker();
         let roomCode;
-        // Fail over only before publishing a room. A live game never changes brokers.
-        for (const broker of candidates) {
-            try {
-                for (let i = 0; i < 4; i++) {
-                    const code = MQTTBrokerConfig.createCode(broker);
-                    await database.connectForRoom(code, this.playerId, broker, 'create');
-                    if (!(await database.ref('rooms/' + code).once('value')).exists()) {
-                        roomCode = code;
-                        break;
-                    }
-                }
-                if (roomCode) break;
-            } catch (error) {
-                if (error.code !== 'BROKER_UNAVAILABLE') throw error;
+        for (let i = 0; i < 4; i++) {
+            const code = MQTTBrokerConfig.createCode();
+            await database.connectForRoom(code, this.playerId, broker, 'create');
+            if (!(await database.ref('rooms/' + code).once('value')).exists()) {
+                roomCode = code;
+                break;
             }
         }
-        if (!roomCode) throw new Error('联机节点均不可用，请检查网络或切换 Wi-Fi / 移动数据后重试');
+        if (!roomCode) {
+            await database.disconnectRoom();
+            throw new Error('房间号冲突，请重新创建');
+        }
 
         this.currentRoom = roomCode;
         this.hostId = this.playerId;
@@ -205,7 +199,7 @@ const RoomManager = {
         this.currentRoom = roomCode;
 
         const broker = MQTTBrokerConfig.alternatives.includes(inviteBroker) ? inviteBroker
-            : MQTTBrokerConfig.brokerForCode(roomCode) || MQTTBrokerConfig.getSelectedBroker();
+            : MQTTBrokerConfig.getSelectedBroker();
         await database.connectForRoom(roomCode, this.playerId, broker, 'join');
         const roomRef = database.ref('rooms/' + roomCode);
         const initialSnapshot = await roomRef.once('value');

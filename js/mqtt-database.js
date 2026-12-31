@@ -4,8 +4,8 @@
     const INITIAL_STATE_WAIT_MS = 1200;
     const REQUEST_TIMEOUT_MS = 75000;
     const JOIN_TIMEOUT_MS = 12000;
-    const DISCOVERY_WAIT_MS = 6500;
-    const DISCOVERY_RETRIES = [900, 2200, 4200];
+    const DISCOVERY_WAIT_MS = 10500;
+    const DISCOVERY_RETRIES = [900, 2200, 4200, 6800, 9100];
     const HEARTBEAT_MS = 5000;
     const PEER_TIMEOUT_MS = 20000;
     const PLAYER_GRACE_MS = 15000;
@@ -256,6 +256,7 @@
             this.playerGraceMs = PLAYER_GRACE_MS;
             this.hostGraceMs = HOST_GRACE_MS;
             this.wakeHandler = () => {
+                this.client?.wake?.();
                 if (this.ready && this.connected && Date.now() - this.lastEchoAt < HEARTBEAT_MS * 2) {
                     this._announcePresence('heartbeat').catch(() => undefined);
                 } else this.reconnectNow();
@@ -483,7 +484,8 @@
         }
 
         _topic(suffix) {
-            return `${TOPIC_PREFIX}/rooms/${this.roomCode}/${suffix}`;
+            const prefix = this.brokerUrl === DEFAULT_BROKER ? 'avalon-multiplay/v6' : TOPIC_PREFIX;
+            return `${prefix}/rooms/${this.roomCode}/${suffix}`;
         }
 
         _emitStatus(state, message) {
@@ -552,16 +554,18 @@
 
         // Public brokers may accept a retained PUBLISH but never replay it to
         // later subscribers. Ask the live host after SUBACK, with bounded retries.
+        _probeRoom() {
+            if (!this.connected || this.initialStateKnown) return;
+            this._publishRaw(this._topic('presence'), JSON.stringify({
+                type: 'discover', protocol: PROTOCOL_VERSION, roomCode: this.roomCode
+            }), { qos: 1, retain: false }).catch(() => undefined);
+        }
+
         _discoverRoom(intent) {
             this._stopDiscovery();
             if (this.initialStateKnown) return;
             const joining = intent === 'join' || (intent === 'restore' && !this.envelope?.room);
-            const probe = () => {
-                if (!this.connected || this.initialStateKnown) return;
-                this._publishRaw(this._topic('presence'), JSON.stringify({
-                    type: 'discover', protocol: PROTOCOL_VERSION, roomCode: this.roomCode
-                }), { qos: 1, retain: false }).catch(() => undefined);
-            };
+            const probe = () => this._probeRoom();
             this.initialStateTimer = setTimeout(() => this._markInitialStateKnown(),
                 joining ? this.discoveryWaitMs : this.initialWaitMs);
             this.discoveryTimers = DISCOVERY_RETRIES.map((ms) => setTimeout(probe, ms));
@@ -670,7 +674,9 @@
             const selectedBroker = brokerUrl || MQTTBrokerConfig.getSelectedBroker();
 
             if (!/^[A-Z0-9]{4}$/.test(normalizedRoomCode) || !playerId) throw new Error('请输入正确的 4 位房间号');
-            if (!MQTTBrokerConfig.alternatives.includes(selectedBroker)) throw new Error('联机节点无效');
+            const multi = selectedBroker === DEFAULT_BROKER;
+            if (!multi && !MQTTBrokerConfig.alternatives.includes(selectedBroker)) throw new Error('联机节点无效');
+            if (multi && !window.MqttRelay) throw new Error('联机组件加载失败，请刷新网页');
             if (typeof crypto === 'undefined' || !crypto.subtle) throw new Error('请用系统浏览器在 HTTPS 页面打开游戏');
             if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('当前设备离线，请先恢复网络');
 
@@ -735,10 +741,12 @@
                     reject(error);
                 };
                 const transportError = (message) => Object.assign(new Error(message), { code: 'BROKER_UNAVAILABLE' });
-                const deadline = Date.now() + (intent === 'create' ? 10000 : intent === 'restore' ? 25000 : 18000);
-                let timeoutId = setTimeout(() => fail(transportError(label + ' 连接超时')), intent === 'create' ? 6500 : 10000);
+                const deadline = Date.now() + (intent === 'create' ? 14000 : intent === 'restore' ? 29000 : 23000);
+                let timeoutId = setTimeout(() => fail(transportError(multi
+                    ? '没有线路通过连接检测，请改用系统浏览器或切换网络'
+                    : label + ' 连接超时')), multi ? 11000 : 10000);
                 this.cancelConnect = () => fail(new Error('联机连接已关闭'));
-                this.client = mqtt.connect(selectedBroker, {
+                const options = {
                     clientId: this.transportId,
                     clean: true,
                     keepalive: 10,
@@ -753,6 +761,27 @@
                         qos: 1,
                         retain: false
                     }
+                };
+                const topics = { state: stateTopic, command: commandTopic, response: responseTopic,
+                    presence: presenceTopic, private: privateTopic };
+                const checkHost = intent === 'create' || this.envelope?.room?.host === this.playerId;
+                this.client = multi
+                    ? new window.MqttRelay(mqtt, MQTTBrokerConfig.routes, options, topics, checkHost)
+                    : mqtt.connect(selectedBroker, options);
+
+                this.client.on('pathAdded', () => {
+                    if (generation !== this.connectionGeneration) return;
+                    // A delayed route may be the only one shared with the host.
+                    // Keep the original timeout and any in-flight join request.
+                    if (!this.initialStateKnown) this._probeRoom();
+                    else if (this.ready) {
+                        this._announcePresence('heartbeat').catch(() => undefined);
+                        this._replyToDiscovery().catch(() => undefined);
+                    }
+                });
+                this.client.on('pathLost', () => {
+                    if (generation !== this.connectionGeneration || !this.ready) return;
+                    this._announcePresence('heartbeat').catch(() => undefined);
                 });
 
                 this.client.on('connect', () => {
@@ -765,8 +794,7 @@
                     this.syncPromise = null;
                     clearTimeout(this.syncRetryTimer);
                     const current = () => generation === this.connectionGeneration && subscription === this.subscriptionId && this.connected;
-                    const topics = [stateTopic, commandTopic, responseTopic, presenceTopic, privateTopic];
-                    this.client.subscribe(topics, { qos: 1 }, (error, grants) => {
+                    const subscribed = (error, grants) => {
                         if (!current()) return;
                         if (error || grants?.some((grant) => grant.qos >= 128)) {
                             if (!settled) fail(transportError(label + ' 拒绝订阅房间频道'));
@@ -785,7 +813,7 @@
                         }
                         clearTimeout(timeoutId);
                         timeoutId = setTimeout(() => fail(transportError(label + ' 同步超时，请重试')),
-                            Math.min(deadline - Date.now(), intent === 'restore' ? 20000 : 10500));
+                            Math.min(deadline - Date.now(), intent === 'restore' ? 20000 : this.discoveryWaitMs + 2000));
                         this._synchronize(intent).then(() => {
                             if (!current() || settled) return;
                             if (intent === 'create' && !this.echoReceived) {
@@ -793,7 +821,8 @@
                                 return;
                             }
                             if ((intent === 'join' || intent === 'restore') && !this.envelope?.room) {
-                                fail(new Error('未收到房主回应，请核对房间号，并让房主保持大厅在前台或重新邀请'));
+                                const pathInfo = this.client.lineNames?.join('、') || label;
+                                fail(new Error('已连通 ' + pathInfo + '，未收到房主回应。请确认双方已刷新新版、房间号正确，房主保持前台。线路不重合时请切换网络'));
                                 return;
                             }
                             settled = true;
@@ -801,7 +830,10 @@
                             this.cancelConnect = null;
                             resolve();
                         }).catch((error) => { if (current()) fail(error); });
-                    });
+                    };
+                    // The relay emits connect only after a full per-path SUBACK.
+                    if (multi) subscribed();
+                    else this.client.subscribe(Object.values(topics), { qos: 1 }, subscribed);
                 });
 
                 this.client.on('message', (topic, payload) => {
@@ -844,7 +876,7 @@
                 this.client.on('error', (error) => {
                     if (generation !== this.connectionGeneration) return;
                     console.warn('[MQTT] Connection error', error);
-                    this._emitStatus('error', '联机服务器连接失败，可尝试其他节点');
+                    this._emitStatus('error', '联机服务器连接失败，请切换网络后重试');
                 });
             });
 
@@ -1661,7 +1693,10 @@
                 this.lastEchoAt = Date.now();
                 this.echoReceived = true;
                 if (this.ready && !this.offlineTimers.has(room?.host)) {
-                    this._emitStatus('connected', `已连接 · 转发往返 ${Math.max(0, Date.now() - presence.at)} ms`);
+                    const waiting = room?.host === this.playerId && Object.values(room.players || {})
+                        .every(player => player.isHost || player.left || player.connected === false);
+                    this._emitStatus('connected', waiting ? '等待好友加入，请保持前台'
+                        : `已连接 · 往返 ${Math.max(0, Date.now() - presence.at)} ms`);
                 }
             }
             if (!currentPlayer || currentPlayer.left) return;

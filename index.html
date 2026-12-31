@@ -6,8 +6,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <meta name="description" content="Avalon - 多人在线投票推理游戏">
     <title>Avalon - 阿瓦隆</title>
-    <link rel="stylesheet" href="css/styles.css?v=20261231-2">
-    <link rel="stylesheet" href="css/workshop.css?v=20261231-2">
+    <link rel="stylesheet" href="css/styles.css?v=20261231-3">
+    <link rel="stylesheet" href="css/workshop.css?v=20261231-3">
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 </head>
 
@@ -53,13 +53,12 @@
                     </button>
 
                     <details class="broker-details">
-                        <summary>建房首选节点 <span id="broker-summary-label" class="broker-summary-label"></span></summary>
-                        <p class="hint" style="margin-top: 6px;">建房失败会自动尝试其他节点。加入时按邀请链接或新版房间号自动匹配。</p>
-                        <select id="broker-select" class="broker-select" aria-label="联机服务器"></select>
+                        <summary>自动多线联机 · 跨设备</summary>
+                        <p class="hint" style="margin-top: 6px;">优先使用 Shiftr（443），自动连接备用线路。房主和好友有一条共同线路即可。请双方刷新到新版，建房后保持页面在前台。</p>
                     </details>
                     <div id="broker-status" class="broker-status" data-state="idle" role="status">
                         <span class="broker-status-dot"></span>
-                        <span class="broker-status-text">将在创建或加入房间时连接</span>
+                        <span class="broker-status-text">建房或加入时自动检测线路</span>
                     </div>
                     <div id="resume-actions" class="resume-actions" hidden>
                         <button type="button" class="pill-cta-btn" id="resume-btn">重连原房间</button>
@@ -289,17 +288,18 @@
 
     <!-- Scripts -->
     <script src="js/vendor/mqtt-5.15.2.min.js"></script>
-    <script src="js/mqtt-config.js?v=20261231-2"></script>
-    <script src="js/mqtt-database.js?v=20261231-2"></script>
-    <script src="js/roles.js?v=20261231-2"></script>
-    <script src="js/rules-config.js?v=20261231-2"></script>
-    <script src="js/player-notes.js?v=20261231-2"></script>
-    <script src="js/room-manager.js?v=20261231-2"></script>
-    <script src="js/game.js?v=20261231-2"></script>
-    <script src="js/game-expansion.js?v=20261231-2"></script>
-    <script src="js/ui.js?v=20261231-2"></script>
-    <script src="js/workshop.js?v=20261231-2"></script>
-    <script src="js/app.js?v=20261231-2"></script>
+    <script src="js/mqtt-config.js?v=20261231-3"></script>
+    <script src="js/mqtt-relay.js?v=20261231-3"></script>
+    <script src="js/mqtt-database.js?v=20261231-3"></script>
+    <script src="js/roles.js?v=20261231-3"></script>
+    <script src="js/rules-config.js?v=20261231-3"></script>
+    <script src="js/player-notes.js?v=20261231-3"></script>
+    <script src="js/room-manager.js?v=20261231-3"></script>
+    <script src="js/game.js?v=20261231-3"></script>
+    <script src="js/game-expansion.js?v=20261231-3"></script>
+    <script src="js/ui.js?v=20261231-3"></script>
+    <script src="js/workshop.js?v=20261231-3"></script>
+    <script src="js/app.js?v=20261231-3"></script>
 </body>
 
 </html>
